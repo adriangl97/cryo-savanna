@@ -224,3 +224,41 @@ def test_status_bar_paints_only_the_time_at_a_poll(qtbot, tmp_path, spa_copy):
     time_label = w.status_state.time
     assert project.px == 0  # only the time's own label (and the bar under it)
     assert 0 < bar.px <= time_label.width() * time_label.height()
+
+
+# ---------------------------------------------------------------------------- the New job menu's search
+
+def test_new_job_search_resizes_the_menu_once_per_key(qtbot):
+    """QMenu resizes its window at every action shown or hidden: a key resizes it once, not once per entry."""
+    from qtpy.QtCore import QPoint
+    from qtpy.QtWidgets import QMenu
+
+    from cryo_savanna.ui.new_job_menu import Entry, NewJobMenu
+
+    class Resized(QObject):
+        def __init__(self, w):
+            super().__init__()
+            self.n = 0
+            w.installEventFilter(self)
+
+        def eventFilter(self, obj, e):
+            self.n += e.type() == QEvent.Resize
+            return False
+
+    m = NewJobMenu("New job")
+    qtbot.addWidget(m)
+    jobs = [Entry(f"job:j{i}", f"Job {i} {'refine' if i % 3 else 'class'}", lambda: None) for i in range(40)]
+    cli = [Entry(f"cli:relion_t{i}", f"relion_tool_{i}", lambda: None) for i in range(30)]
+    m.set_entries(jobs, [Entry("pytom:a", "Other", lambda: None)], cli, QMenu("CLI", m))
+    m.popup(QPoint(0, 0))
+    settle(qtbot)
+    resized = Resized(m)
+    keys = ["c", "cl", "c", "", "tool_1", "zzz", ""]
+    for text in keys:
+        m.search.setText(text)
+        settle(qtbot, 10)
+    assert resized.n <= len(keys)
+    m.search.setText("tool_2")
+    settle(qtbot, 10)
+    assert [a.text() for a in m.matches()] == ["relion_tool_2"] + [f"relion_tool_{i}" for i in range(20, 29)]
+    assert m.height() == m.sizeHint().height()  # the window as QMenu would have made it
