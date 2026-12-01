@@ -7,15 +7,21 @@ Typing in the search field leaves only the entries whose name has the text (comm
 under their own heading); Enter starts the first one. The entries are kept as (id, text, what to call); the ids
 ("job:<variant>", "pytom:<kind>", "cli:<program>", ...) are what Recent remembers, in the settings when the window
 gives them (``settings``), so they are the same in every project.
+
+Over X11 the search is done in one step per key: QMenu resizes and repaints its window at every action it is told
+has changed (shown, hidden, added, removed), so filtering the list one action at a time sent the window through
+dozens of sizes per key, each to the display. ``_batched`` holds those events back and hands them to QMenu once
+the list is filtered (the first resizes the window to its final size, the others find it at that size already).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
-from qtpy.QtCore import Qt, QTimer
-from qtpy.QtGui import QFont
+from qtpy.QtCore import QEvent, Qt, QTimer
+from qtpy.QtGui import QActionEvent, QFont
 from qtpy.QtWidgets import QAction, QApplication, QLineEdit, QMenu, QWidgetAction
 
 RECENT_KEY = "recent_new_jobs"
@@ -47,6 +53,7 @@ class NewJobMenu(QMenu):
         self._job_header: QAction | None = None
         self._others_header: QAction | None = None
         self._cli_action: QAction | None = None
+        self._held: list[tuple[QEvent.Type, QAction, QAction | None]] | None = None  # see _batched
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search job types…")
@@ -56,6 +63,26 @@ class NewJobMenu(QMenu):
         self._search_action = QWidgetAction(None)  # not the menu's: clear() would delete it
         self._search_action.setDefaultWidget(self.search)
         self.aboutToShow.connect(self._on_show)
+
+    # ------------------------------------------------------------------ batching (see the module)
+    def actionEvent(self, e) -> None:
+        if self._held is not None:
+            self._held.append((e.type(), e.action(), e.before()))
+            return
+        super().actionEvent(e)
+
+    @contextmanager
+    def _batched(self) -> Iterator[None]:
+        if self._held is not None or not self.isVisible():  # nested, or not on screen (nothing to resize)
+            yield
+            return
+        self._held = []
+        try:
+            yield
+        finally:
+            held, self._held = self._held, None
+            for t, a, before in held:  # in order: each action's own (added, changed, removed) as it came
+                super().actionEvent(QActionEvent(t, a, before))
 
     # ------------------------------------------------------------------ contents
     def set_entries(self, jobs: list[Entry], others: list[Entry], cli: list[Entry],
@@ -135,7 +162,10 @@ class NewJobMenu(QMenu):
         QTimer.singleShot(0, lambda: self.search.setFocus(Qt.PopupFocusReason))
 
     def _filter(self, text: str) -> None:
-        q = text.strip().lower()
+        with self._batched():
+            self._apply_filter(text.strip().lower())
+
+    def _apply_filter(self, q: str) -> None:
         for a in self._search_found:
             self.removeAction(a)
             a.deleteLater()
