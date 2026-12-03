@@ -467,6 +467,21 @@ loaded with `module load` first. A new job takes both from the project's last Ar
   SART or WBP, CTF correction (local, phase flip, none, or CTF multiplication for template
   matching), tilt range, layout of the tomogram (`-FlipVol 1` or `2`), contrast, more AreTomo3
   arguments.
+- *Rotate the tilt axis by 180°* (on the *Reconstruction* tab), for tilt series whose tomograms or
+  subtomogram averages have the wrong hand: AreTomo3 `-Cmd 4` (AreTomo3 2.0.10 or later) turns the
+  tilt axis of the alignment by 180° and reconstructs again. Everything follows: `rlnTomoZRot` in
+  `aligned_tilt_series.star` and the per-tilt STAR files, AreTomo3's `.aln` and `_CTF.txt` (defocus
+  handedness 1), and the tomograms (halves, further binnings, `-OutImod` files). The CTF is not estimated
+  again. It is set for the whole job, or per tilt series in *Rotate the tilt axis of some tilt series*
+  (`TS_01=1 TS_07=1`; `=0` leaves one out when the job rotates all) or in the Tomograms tab. When AreTomo3
+  aligns, it aligns without a tomogram first (`-Cmd 1 -VolZ 0`), then rotates. AreTomo3's own
+  alignment is kept as `inputs/<name>/<name>_Cmd1.aln`. To correct a job already done, set the
+  rotation and **Continue** it: only the tilt series whose rotation changed run `-Cmd 4` and are
+  reconstructed again, without aligning them again. Unsetting it turns them back the same way. Or
+  make a new job with **Use the alignment of the input** on the earlier job's
+  `aligned_tilt_series.star`: it runs `-Cmd 4` instead of `-Cmd 2` (with the earlier job's local
+  alignment), and also writes `aligned_tilt_series.star`. *Also flip rlnTomoHand?* (default No)
+  multiplies RELION's defocus handedness by -1 for the rotated tilt series.
 - For tomograms to pick particles in (template matching with pytom), keep the defaults
   `-FlipVol 1` and `-TiltCor 0`: these tomograms are oriented as RELION's reconstructions of the
   aligned tilt series. `-FlipVol 2` flips them in z relative to RELION's, and `-TiltCor 1` levels them,
@@ -481,7 +496,9 @@ loaded with `module load` first. A new job takes both from the project's last Ar
   was aligned with. Change it for the tilt series whose alignment is poor and **Save**: it goes into
   the job's *Alignment thickness of some tilt series* (`TS_01=1200 ...`). Continuing the job then
   aligns and reconstructs again only the tilt series whose thickness is not the one they were aligned
-  with, while the others keep their alignment and tomogram.
+  with, while the others keep their alignment and tomogram. The same bar has *Rotate tilt axis 180°*
+  for the tilt series chosen (saved into *Rotate the tilt axis of some tilt series*), and the table
+  shows each tilt series' rotation (`no → yes` until the job is continued).
 
 The job writes, as tilt series finish (so that its tabs show them while it runs):
 
@@ -494,7 +511,8 @@ The job writes, as tilt series finish (so that its tabs show them while it runs)
   `rlnTomoReconstructedTomogramHalf1/2`), their size and binning, for the Tomograms tab, template
   matching and denoising.
 - `aretomo3.star`: one row per tilt series, with status, run time, tilt axis, sample thickness, tilt
-  offsets, dark tilts, CTF resolution and the alignment thickness it was aligned with. AreTomo3's own output (`.aln`, `_CTF.txt`, logs) is in
+  offsets, dark tilts, CTF resolution, the alignment thickness it was aligned with and whether its tilt
+  axis is rotated by 180°. AreTomo3's own output (`.aln`, `_CTF.txt`, logs) is in
   `aretomo/<name>/`; each tilt series' log is in `logs/`.
 
 AreTomo3's tomograms are AreTomo3's reconstructions, not RELION's. Before you use particles picked
