@@ -18,7 +18,7 @@ import math
 import time
 from collections.abc import Iterable
 
-from qtpy.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from qtpy.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from qtpy.QtGui import (
     QColor,
     QFont,
@@ -33,15 +33,12 @@ from qtpy.QtGui import (
     QRegion,
 )
 from qtpy.QtWidgets import (
-    QCheckBox,
+    QAction,
     QGraphicsItem,
     QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsView,
-    QHBoxLayout,
     QStyleOptionGraphicsItem,
-    QToolButton,
-    QWidget,
 )
 
 from cryo_savanna.project.snapshot import JobInfo, ProjectSnapshot
@@ -500,44 +497,30 @@ class EdgeItem(QGraphicsPathItem):
 
 # ---------------------------------------------------------------------------- view
 
-class GraphControls(QWidget):
-    """Fit, zoom out / in and "All links": a row the main window puts in its filter row, shown with the tree (not
-    over the cards: whatever is over them is painted again at every step of a drag)."""
+class GraphControls(QObject):
+    """Fit, zoom out / in, All links and Edit: actions the main window puts in its toolbar, shown with the tree
+    (not over the cards: whatever is over them is painted again at every step of a drag)."""
 
     def __init__(self, view: JobGraphView):
-        super().__init__()
-        self.setObjectName("graph_controls")
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
+        super().__init__(view)
 
-        def button(text: str, tip: str, slot) -> QToolButton:
-            b = QToolButton(self)
-            b.setText(text)
-            b.setToolTip(tip)
-            b.setAutoRaise(True)
-            b.clicked.connect(slot)
-            lay.addWidget(b)
-            return b
+        def act(text: str, tip: str, slot, checkable: bool = False) -> QAction:
+            a = QAction(text, self)
+            a.setToolTip(tip)
+            a.setCheckable(checkable)
+            if checkable:
+                a.toggled.connect(slot)
+            else:
+                a.triggered.connect(lambda: slot())
+            return a
 
         keys = QKeySequence("Ctrl+0").toString(QKeySequence.NativeText)
-        self.fit = button("Fit", f"Show the whole tree ({keys})", view.fit)
-        self.zoom_out = button("−", "Zoom out (or the mouse wheel)", lambda: view.zoom_centered(1 / 1.25))
-        self.zoom_in = button("+", "Zoom in (or the mouse wheel)", lambda: view.zoom_centered(1.25))
-        lay.addSpacing(4)
-        self.all_links = QCheckBox("All links", self)
-        self.all_links.setToolTip("Also draw links to references, masks and other secondary inputs of every job\n"
-                                  "(otherwise only for the selected job)")
-        self.all_links.toggled.connect(view.set_show_all_links)
-        lay.addWidget(self.all_links)
-        lay.addSpacing(4)
-        self.edit_buttons: list[QToolButton] = []
-        for a in (view.editor.act_edit, *view.editor.tools):
-            b = QToolButton(self)
-            b.setDefaultAction(a)
-            b.setAutoRaise(a is not view.editor.act_edit)
-            lay.addWidget(b)
-            self.edit_buttons.append(b)
+        self.fit = act("Fit", f"Show the whole tree ({keys})", view.fit)
+        self.zoom_out = act("−", "Zoom out (or the mouse wheel)", lambda: view.zoom_centered(1 / 1.25))
+        self.zoom_in = act("+", "Zoom in (or the mouse wheel)", lambda: view.zoom_centered(1.25))
+        self.all_links = act("All links", "Also draw links to references, masks and other secondary inputs of "
+                             "every job\n(otherwise only for the selected job)", view.set_show_all_links, True)
+        self.actions = (self.fit, self.zoom_out, self.zoom_in, self.all_links, view.editor.act_edit)
 
 
 class JobGraphView(QGraphicsView):

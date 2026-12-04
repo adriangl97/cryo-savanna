@@ -6,8 +6,9 @@ While Edit is on, a card is dragged with the mouse (the selected ones together),
 middles of the cards near it, with guide lines (Alt: no snapping). A drag on empty space selects the cards in
 its box (Ctrl or Shift + click adds or takes one); the middle button, or Space + drag, moves the view. Undo and
 Redo step through the changes; Reset selected puts the selected cards as the automatic layout would, below the
-card of the job they come from; Reset all goes back to the automatic layout. Turning Edit off saves the
-arrangement for the project (project/arrangement.py), or discards the changes.
+card of the job they come from; Reset all goes back to the automatic layout. Done saves the arrangement for the
+project (project/arrangement.py), Cancel discards the changes; turning Edit off asks which. While Edit is on, a
+bar above the tree (EditBar) has these tools and what the mouse does.
 
 The arrangement, while editing, is ``state``: every card's centre, or None for the automatic layout. The first
 move fixes every card where it is (so nothing moves when jobs are added later).
@@ -18,8 +19,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QObject, QLineF, QPointF, QRect, QRectF, Qt, Signal
-from qtpy.QtGui import QKeySequence, QPainter, QPen, QRegion
-from qtpy.QtWidgets import QAction, QGraphicsView, QMessageBox
+from qtpy.QtGui import QKeySequence, QPainter, QPalette, QPen, QRegion
+from qtpy.QtWidgets import QAction, QFrame, QGraphicsView, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QToolButton
 
 from cryo_savanna.ui.graph_layout import tidy_under_parent
 
@@ -30,7 +31,7 @@ Positions = dict[str, tuple[float, float]]
 SNAP_PX = 8.0  # on screen: a card this close to an edge or middle of another card snaps to it
 MAX_UNDO = 200
 
-EDIT_HINT = ("Edit: drag cards to move them (Alt: no snapping) · drag on empty space or Ctrl/Shift+click to "
+EDIT_HINT = ("Drag cards to move them (Alt: no snapping) · drag on empty space or Ctrl/Shift+click to "
              "select several · middle button or Space+drag to pan")
 
 
@@ -70,7 +71,7 @@ class GraphEditor(QObject):
             a.setCheckable(checkable)
             a.triggered.connect(slot)
             return a
-        self.act_edit = act("Edit", "Arrange the cards by hand: drag them, with snapping; turn off to save",
+        self.act_edit = act("Edit", "Arrange the cards by hand: drag them, with snapping (Done saves the arrangement)",
                             self._toggled, checkable=True)
         self.act_undo = act("Undo", "Undo the last change of the arrangement", self.undo, QKeySequence.Undo)
         self.act_redo = act("Redo", "Redo the change undone", self.redo, QKeySequence.Redo)
@@ -78,6 +79,8 @@ class GraphEditor(QObject):
                                       "below the card of the job they come from", self.reset_selected)
         self.act_reset_all = act("Reset all…", "Go back to the automatic layout for every card", self.reset_all)
         self.tools = (self.act_undo, self.act_redo, self.act_reset_selected, self.act_reset_all)
+        self.act_done = act("Done", "Save the arrangement for the project and turn Edit off", self.done)
+        self.act_cancel = act("Cancel", "Discard the changes and turn Edit off", self.cancel)
         self._update_actions()
 
     # ------------------------------------------------------------------ on and off
@@ -101,7 +104,6 @@ class GraphEditor(QObject):
         self.act_edit.setChecked(True)
         self._update_actions()
         self.editing_changed.emit(True)
-        self.message.emit(EDIT_HINT)
 
     def dirty(self) -> bool:
         """Whether the arrangement was changed since Edit was turned on (new jobs placed meanwhile aside)."""
@@ -110,17 +112,31 @@ class GraphEditor(QObject):
         # (the places kept for deleted jobs are not cards: not compared)
         return self.entry is not None and any(self.state.get(k) != p for k, p in self.entry.items() if k in self.state)
 
-    def finish(self, can_cancel: bool = True) -> bool:
-        """Turn Edit off: save the changes, or discard them (asked). False: cancelled, still editing."""
+    def done(self) -> None:
+        """Save the changes (no question) and turn Edit off."""
+        self.finish(answer=QMessageBox.Save)
+
+    def cancel(self) -> None:
+        """Discard the changes (asked, if there are any) and turn Edit off."""
+        if self.editing and self.dirty() and QMessageBox.question(
+                self.view, "Tree layout", "Discard the changes to the arrangement of the cards?",
+                QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Discard:
+            return
+        self.finish(answer=QMessageBox.Discard)
+
+    def finish(self, can_cancel: bool = True, answer=None) -> bool:
+        """Turn Edit off: save the changes, or discard them (asked, unless ``answer``: QMessageBox.Save or
+        Discard). False: cancelled, still editing."""
         if not self.editing:
             return True
         save = False
         if self.dirty():
-            buttons = QMessageBox.Save | QMessageBox.Discard
-            if can_cancel:
-                buttons |= QMessageBox.Cancel
-            answer = QMessageBox.question(self.view, "Tree layout", "Save the arrangement of the cards for the "
-                                          "project (for everyone who opens it)?", buttons, QMessageBox.Save)
+            if answer is None:
+                buttons = QMessageBox.Save | QMessageBox.Discard
+                if can_cancel:
+                    buttons |= QMessageBox.Cancel
+                answer = QMessageBox.question(self.view, "Tree layout", "Save the arrangement of the cards for the "
+                                              "project (for everyone who opens it)?", buttons, QMessageBox.Save)
             if answer == QMessageBox.Cancel:
                 return False
             save = answer == QMessageBox.Save
@@ -387,3 +403,45 @@ class GraphEditor(QObject):
 
     def drag_mode(self) -> QGraphicsView.DragMode:
         return QGraphicsView.NoDrag if self.editing else QGraphicsView.ScrollHandDrag  # editing: drags done here
+
+
+class _ElidedLabel(QLabel):
+    """One line of text, cut short with … when narrow (it never keeps the bar from shrinking)."""
+
+    def __init__(self, text: str):
+        super().__init__()
+        self.full = text
+        self.setToolTip(text)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setMinimumWidth(0)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, self.width()))
+
+
+class EditBar(QFrame):
+    """Above the tree while Edit is on: what the mouse does, Undo, Redo, Reset selected, Reset all, Cancel, Done.
+    (Not over the cards: whatever is over them is painted again at every step of a drag.)"""
+
+    def __init__(self, editor: GraphEditor):
+        super().__init__()
+        self.setObjectName("edit_bar")
+        self.setFrameShape(QFrame.StyledPanel)
+        self.setAutoFillBackground(True)
+        self.setBackgroundRole(QPalette.AlternateBase)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(6, 1, 2, 1)
+        lay.setSpacing(0)
+        self.hint = _ElidedLabel(EDIT_HINT)
+        lay.addWidget(self.hint, 1)
+        self.buttons: dict[str, QToolButton] = {}
+        for a in (*editor.tools, None, editor.act_cancel, editor.act_done):
+            if a is None:
+                lay.addSpacing(8)
+                continue
+            b = QToolButton(self)
+            b.setDefaultAction(a)
+            b.setAutoRaise(a is not editor.act_done)  # Done: a button that stands out
+            lay.addWidget(b)
+            self.buttons[a.text()] = b

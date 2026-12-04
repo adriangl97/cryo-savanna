@@ -37,8 +37,8 @@ and can be used interchangeably, even at the same time, on the same project.
   came from, and a graph tree whose job cards show the key information about each job. Which input
   counts as the main one can be changed per job.
 - A filter (Ctrl+F) by name, alias, job type, the program behind External jobs, or SLURM state and
-  node, plus a status menu and "Hide failed/aborted".
-- Stars (Ctrl+B) to mark jobs, shown in the list and the tree, with a "Starred"
+  node, plus a status menu and a toggle to hide failed and aborted jobs.
+- Stars (Ctrl+B) to mark jobs, shown in the list and the tree, with a ★ (starred only)
   filter. The filter follows the the tree, fading non-related jobs.
 - Workspaces to organise the jobs of a big project: pick one in the filter row to see its jobs
   (with the jobs they come from greyed), put a job in one with or without its downstream jobs, and new

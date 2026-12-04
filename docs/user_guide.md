@@ -41,17 +41,18 @@ sent, so a slow connection stays usable.
 
 ## The window
 
-- **List / Tree** (the switch at the end of the filter row, or Ctrl+1, Ctrl+2). In the list each job sits under the job its main input
+- **List / Tree** (the switch at the right of the toolbar, or Ctrl+1, Ctrl+2). In the list each job sits under the job its main input
   came from: its tomography optimisation set, else its particle set, else the first input of its job
   window (for PostProcess, the half map rather than the mask). To place a job under another of its
   inputs, click "make main input" next to that input in the Overview; "use the default" undoes it.
   The choice is saved in the project (`.cryo-savanna/main_inputs.json`; with `--readonly`, for the
   session only). The tree draws the same links as a graph; references and masks are dashed, for the selected job or for all
-  with "All links". With the Tree shown, the filter row has Fit (Ctrl+0), zoom out and in (or the mouse wheel)
-  and "All links". The filter (Ctrl+F) finds jobs by name, alias, type, the program of External
-  jobs, and SLURM state or node; the status menu and "Hide failed/aborted" narrow it further.
+  with "All links". With the Tree shown, the toolbar has, after the switch, Fit (Ctrl+0), zoom out and in (or
+  the mouse wheel), "All links" and Edit; in a narrow window what does not fit goes in the toolbar's » menu.
+  The filter (Ctrl+F) finds jobs by name, alias, type, the program of External jobs, and SLURM state or node;
+  the status menu and the ⊘ toggle (hide failed and aborted jobs) narrow it further.
   **Job → Star** (Ctrl+B, or right-click) marks a job with ★ in the list and on its card in the tree;
-  "★ Starred" shows only the starred jobs and the jobs they come from. Stars are saved in the project
+  the ★ toggle in the filter row shows only the starred jobs and the jobs they come from. Stars are saved in the project
   (`.cryo-savanna/stars.json`, for everyone who opens it; with `--readonly`, for the session only).
 - **Workspaces** group jobs, to work on one part of a project at a time. The drop-down at the start of the filter row picks the one shown: its jobs, with the jobs
   they come from greyed in the list and faded in the tree, which is centred on them. "All jobs" shows
@@ -61,16 +62,16 @@ sent, so a slow connection stays usable.
   The **Workspace** menu (and the drop-down) makes, renames and deletes them; deleting one leaves its
   jobs in the project. Workspaces are saved in the project (`.cryo-savanna/workspaces.json`, for
   everyone who opens it; with `--readonly`, for the session only).
-- **Arranging the tree by hand:** **Edit** at the end of the tree's controls (or View → Tree layout)
-  lets you drag cards. The selected cards move together, snapping to the edges and middles of the
+- **Arranging the tree by hand:** **Edit** at the end of the toolbar (or View → Tree layout) lets you
+  drag cards; a bar above the tree has the tools and a reminder of what the mouse does. The selected cards move together, snapping to the edges and middles of the
   cards in view, with dashed guides (hold Alt to place freely). Drag on empty space to select the
   cards in a box, Ctrl/Shift+click to add or take one, and pan with the middle button or Space+drag.
   While editing, **Undo**/**Redo** (Ctrl+Z, Ctrl+Shift+Z, with the tree focused) step through the
   changes; **Reset selected** puts the selected cards back as the automatic layout has them, below
   the card of the job they come from wherever it now is; **Reset all…** goes back to the automatic
-  layout. Turning Edit off asks whether to save the arrangement
-  for the project (`.cryo-savanna/layout.json`, for everyone who opens it; with `--readonly`, for the
-  session only) or discard the changes. One arrangement serves every workspace.
+  layout. **Done** saves the arrangement for the project (`.cryo-savanna/layout.json`, for everyone who
+  opens it; with `--readonly`, for the session only); **Cancel** discards the changes; turning Edit off
+  asks which. One arrangement serves every workspace.
 - **Right, top: the selected job.** Overview (status, results, inputs and outputs with links to the
   jobs that made or used them, SLURM history), Options (the job's settings, changed ones in bold),
   then its results (below). ⧉ or Ctrl+Shift+P opens a result in its own window.

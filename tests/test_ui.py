@@ -771,20 +771,21 @@ def _toolbar(w) -> list[str]:
 
 def test_toolbar_has_the_project_then_the_job_actions(window, spa_project):
     w = window(spa_project)
-    assert _toolbar(w) == ["Open project…", "Refresh", "New job", "Clone…", "Continue…", "Run scheduled (1)…",
-                           "Stop runs…"]
-    assert not w.act_readonly.isVisible()  # only when read-only
-    # the tree's own controls are next to the List/Tree switch (with the tree only), the other programs in New job
-    assert w.all_links is w.graph.controls.all_links
+    jobs = ["Open project…", "Refresh", "New job", "Clone…", "Continue…", "Run scheduled (1)…", "Stop runs…"]
     w.views.setCurrentWidget(w.tree)
-    assert not w.graph.controls.isVisibleTo(w)
+    assert _toolbar(w) == jobs
+    assert not w.act_readonly.isVisible()  # only when read-only
+    # the tree's own controls are after the List/Tree switch (with the tree only), the other programs in New job
+    assert w.all_links is w.graph.controls.all_links
     w.views.setCurrentWidget(w.graph)
-    assert w.graph.controls.isVisibleTo(w) and w.graph.controls.parent() is not w.graph
+    assert _toolbar(w) == [*jobs, "Fit", "−", "+", "All links", "Edit"]
     w.all_links.setChecked(True)
     assert w.graph.show_all_links
     before = w.graph.transform().m11()
-    w.graph.controls.zoom_in.click()
+    w.graph.controls.zoom_in.trigger()
     assert w.graph.transform().m11() > before
+    # the filter row and the toolbar fit a narrow window (what does not fit the toolbar goes in its » menu)
+    assert w.split.widget(0).minimumSizeHint().width() < 600 and w.minimumSizeHint().width() < 1000
 
 
 def test_graph_zoomed_out_cards_show_type_and_number(window, spa_project):

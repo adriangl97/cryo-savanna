@@ -196,6 +196,33 @@ def test_snapping_to_a_card_near_by(window, spa_copy):
     assert ed._snap(moving.name, x + far + 1234.5, y + 98765.4, {moving.name})[:2] == (x + far + 1234.5, y + 98765.4)
 
 
+def test_the_edit_bar_done_and_cancel(window, spa_copy, qtbot, monkeypatch):
+    w = window(spa_copy)
+    g, ed = w.graph, w.graph.editor
+    assert not w.edit_bar.isVisibleTo(w)
+    ed.act_edit.trigger()
+    assert w.edit_bar.isVisibleTo(w) and set(w.edit_bar.buttons) >= {"Undo", "Redo", "Done", "Cancel"}
+    w.views.setCurrentWidget(w.tree)  # still editing, the bar with the tree only
+    assert ed.editing and not w.edit_bar.isVisibleTo(w)
+    w.views.setCurrentWidget(w.graph)
+    assert w.edit_bar.isVisibleTo(w)
+    before = g.card_positions()
+    _drag(qtbot, g, g.nodes["Import/job001/"], QPoint(200, 0))
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a) or QMessageBox.Cancel)
+    ed.act_cancel.trigger()  # asked first: the move is kept
+    assert asked and ed.editing and g.card_positions() != before
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Discard)
+    ed.act_cancel.trigger()
+    assert not ed.editing and g.card_positions() == before and not w.edit_bar.isVisibleTo(w)
+    ed.act_edit.trigger()
+    _drag(qtbot, g, g.nodes["Import/job001/"], QPoint(200, 0))
+    moved = g.card_positions()["Import/job001/"]
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: pytest.fail("Done asks nothing"))
+    ed.act_done.trigger()
+    assert not ed.editing and Arrangement(spa_copy).positions()["Import/job001/"] == pytest.approx(moved, abs=0.1)
+
+
 def test_a_deleted_jobs_place_does_not_count_as_a_change(window, spa_copy, monkeypatch):
     w = window(spa_copy)
     ed = w.graph.editor

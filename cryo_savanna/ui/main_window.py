@@ -15,7 +15,6 @@ from qtpy.QtGui import QFont, QKeySequence
 from qtpy.QtWidgets import (
     QAction,
     QApplication,
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -49,6 +48,7 @@ from cryo_savanna.project.summary import JobSummary, SummaryReader
 from cryo_savanna.project.workspaces import Workspaces
 from cryo_savanna.ui import style
 from cryo_savanna.ui.job_actions import JobActions, explain
+from cryo_savanna.ui.graph_edit import EditBar
 from cryo_savanna.ui.job_graph import JobGraphView
 from cryo_savanna.ui.job_info import JobInfoPanel
 from cryo_savanna.ui.job_tree import STATUS_FILTERS, JobTreeView
@@ -304,13 +304,20 @@ class MainWindow(QMainWindow):
         self.search.setClearButtonEnabled(True)
         self.status_filter = QComboBox()
         self.status_filter.addItems(list(STATUS_FILTERS))
-        # as wide as its shorter items (the list shows them in full): room in the filter row for the tree's controls
+        # as wide as its shorter items (the list shows them in full): the filter row can be narrow
         self.status_filter.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.status_filter.setMinimumContentsLength(12)  # in wide characters: "Failed or aborted" fits
         self.search.setMinimumWidth(14 * self.search.fontMetrics().averageCharWidth())
-        self.hide_failed = QCheckBox("Hide failed/aborted")
-        self.starred_only = QCheckBox(f"{style.STAR} Starred")
-        self.starred_only.setToolTip("Only starred jobs (and the jobs they come from); Job → Star marks one")
+
+        def toggle(text: str, tip: str) -> QToolButton:  # small: the filter row fits a narrow window
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setCheckable(True)
+            b.setAutoRaise(True)
+            return b
+        self.starred_only = toggle(style.STAR, "Only starred jobs (and the jobs they come from); Job → Star marks one")
+        self.hide_failed = toggle("⊘", "Hide failed and aborted jobs")
         self.search.textChanged.connect(self._apply_filter)
         self.status_filter.currentIndexChanged.connect(self._apply_filter)
         self.hide_failed.toggled.connect(self._apply_filter)
@@ -341,20 +348,19 @@ class MainWindow(QMainWindow):
         filt.addWidget(self.status_filter)
         filt.addWidget(self.starred_only)
         filt.addWidget(self.hide_failed)
-        filt.addSpacing(8)
-        filt.addWidget(self.graph.controls)  # the tree's Fit, zoom and All links: with the tree only
-        filt.addWidget(self.view_switch)
-        self.views.currentChanged.connect(
-            lambda i: self.graph.controls.setVisible(self.views.widget(i) is self.graph))
-        self.graph.controls.setVisible(self.views.currentWidget() is self.graph)
         editor = self.graph.editor  # Edit: the tree's cards arranged by hand (ui/graph_edit.py)
         editor.save_requested.connect(self._save_arrangement)
         editor.message.connect(lambda m: self.statusBar().showMessage(m, 15000))
         editor.editing_changed.connect(lambda on: on and self.views.setCurrentWidget(self.graph))
+        self.edit_bar = EditBar(editor)  # its tools while Edit is on, above the tree
+        self.edit_bar.hide()
+        editor.editing_changed.connect(self._show_tree_controls)
+        self.views.currentChanged.connect(self._show_tree_controls)
         left = QWidget()
         lv = QVBoxLayout(left)
         lv.setContentsMargins(4, 4, 0, 4)
         lv.addLayout(filt)
+        lv.addWidget(self.edit_bar)
         lv.addWidget(self.views)
 
         self.right = QSplitter(Qt.Vertical)
@@ -417,11 +423,20 @@ class MainWindow(QMainWindow):
                                           "padding: 2px 8px; font-weight: bold; }")
         self.act_readonly = tb.addWidget(self.readonly_label)
         self.act_readonly.setVisible(self.readonly)
+        # the job views: List/Tree, and the tree's own controls (with the tree only). What does not fit a narrow
+        # window goes in the toolbar's » menu.
+        tb.addWidget(self.view_switch)
+        self._tree_controls = [tb.addSeparator()]
+        for a in self.graph.controls.actions:
+            b = QToolButton()
+            b.setDefaultAction(a)
+            self._tree_controls.append(tb.addWidget(b))  # its own toolbar entry, hidden with the list (not `a`)
+        self._show_tree_controls()
         # List/Tree: the switch above the job views (Ctrl+1, Ctrl+2); the tree's own controls are next to the switch
         self.act_tree = self._action(None, "List", "Ctrl+1", lambda: self.views.setCurrentWidget(self.tree))
         self.act_graph = self._action(None, "Tree", "Ctrl+2", lambda: self.views.setCurrentWidget(self.graph))
         self.act_fit = self._action(None, "Fit tree", "Ctrl+0", self._fit_graph)
-        self.all_links = self.graph.controls.all_links
+        self.all_links = self.graph.controls.all_links  # (an action, checkable)
         self._action(None, "Find", QKeySequence.Find, lambda: (self.search.setFocus(), self.search.selectAll()))
         act_quit = self._action(None, "Quit", QKeySequence.Quit, self.close)
 
@@ -550,6 +565,12 @@ class MainWindow(QMainWindow):
         d = self.loader.project_dir if getattr(self, "loader", None) else ""
         self.setWindowTitle(f"cryo-savanna v{__version__} — {d}" + (" [tomo]" if self.tomo else "")
                             + (" [read-only]" if self.readonly else ""))
+
+    def _show_tree_controls(self, *_) -> None:
+        tree = self.views.currentWidget() is self.graph
+        for a in self._tree_controls:
+            a.setVisible(tree)
+        self.edit_bar.setVisible(tree and self.graph.editor.editing)
 
     def _fit_graph(self) -> None:
         self.views.setCurrentWidget(self.graph)
