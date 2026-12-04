@@ -159,6 +159,8 @@ class SelectionActions(_Base):
 
         def done(new_job):
             win.close()
+            if mode not in (MODE_CONTINUE, MODE_OVERWRITE):  # a new job (an overwritten one keeps its workspaces)
+                self.created.emit([new_job])
             self.select.emit(new_job)
             self.editor.status.setText(f"{new_job.rstrip('/')}: selection saved.")
 

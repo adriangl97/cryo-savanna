@@ -45,6 +45,7 @@ from cryo_savanna.project.slurm import QueueState, SlurmClient, SlurmError, Slur
 from cryo_savanna.project.snapshot import ProjectLoader, ProjectSnapshot, job_type_names
 from cryo_savanna.project.stars import Stars
 from cryo_savanna.project.summary import JobSummary, SummaryReader
+from cryo_savanna.project.workspaces import Workspaces
 from cryo_savanna.ui import style
 from cryo_savanna.ui.job_actions import JobActions, explain
 from cryo_savanna.ui.job_graph import JobGraphView
@@ -53,6 +54,7 @@ from cryo_savanna.ui.job_tree import STATUS_FILTERS, JobTreeView
 from cryo_savanna.ui.log_panel import LogPanel
 from cryo_savanna.ui.rebuild_dialog import ask_generate, run_rebuild
 from cryo_savanna.ui.pacing import pace_splitters
+from cryo_savanna.ui.workspaces import WorkspaceControls
 from cryo_savanna.ui.preferences import (
     PreferencesDialog,
     TextDialog,
@@ -311,6 +313,10 @@ class MainWindow(QMainWindow):
         self.status_filter.currentIndexChanged.connect(self._apply_filter)
         self.hide_failed.toggled.connect(self._apply_filter)
         self.starred_only.toggled.connect(self._apply_filter)
+        self.workspaces = WorkspaceControls(self)
+        self.workspaces.switched.connect(self._on_workspace)
+        self.workspaces.changed.connect(self.refresh)  # a new stamp: a quick rebuild, no new read of the pipeline
+        self.workspaces.message.connect(lambda m: self.statusBar().showMessage(m, 6000))
         # List / Tree: a small switch at the end of the filter row (not a row of tabs of its own)
         self.views = QStackedWidget()
         self.views.addWidget(self.tree)
@@ -328,6 +334,7 @@ class MainWindow(QMainWindow):
 
         filt = QHBoxLayout()
         filt.setContentsMargins(0, 0, 0, 0)
+        filt.addWidget(self.workspaces.combo)
         filt.addWidget(self.search, 1)
         filt.addWidget(self.status_filter)
         filt.addWidget(self.starred_only)
@@ -368,6 +375,9 @@ class MainWindow(QMainWindow):
         self.actions.stale_jobs.connect(self.info.set_stale)
         self.actions.message.connect(lambda m: self.statusBar().showMessage(m, 6000))
         self.actions.star.connect(self.set_star)
+        self.actions.created.connect(self.workspaces.join)  # new jobs go in the workspace shown
+        self.actions.workspace_menu = self.workspaces.job_menu
+        self.actions.job_menu.insertMenu(self.actions.act_finished, self.workspaces.job_menu)
 
         tb = QToolBar("Main")
         tb.setObjectName("main_toolbar")
@@ -395,7 +405,7 @@ class MainWindow(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tb.addWidget(spacer)
         self.readonly_label = QLabel("Read-only")
-        self.readonly_label.setToolTip("Opened with --readonly: nothing in the project is changed (stars and main "
+        self.readonly_label.setToolTip("Opened with --readonly: nothing in the project is changed (stars, workspaces and main "
                                        "inputs are kept for this session only)")
         self.readonly_label.setStyleSheet("QLabel { color: white; background: #b26b00; border-radius: 4px; "
                                           "padding: 2px 8px; font-weight: bold; }")
@@ -424,6 +434,7 @@ class MainWindow(QMainWindow):
                   self.act_prefs, None, act_quit):
             project.addSeparator() if a is None else project.addAction(a)
         mb.addMenu(self.actions.job_menu)
+        mb.addMenu(self.workspaces.menu)
         mb.addMenu(self.actions.cli_menu)
         mb.addMenu(self.actions.external_menu)
         view = mb.addMenu("View")
@@ -537,10 +548,11 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ project loading
     def open_project(self, project_dir: Path) -> None:
-        # main inputs chosen and stars given here are the project's (read-only: for this session only)
+        # main inputs chosen, stars given and workspaces made here are the project's (read-only: for this session only)
         root = Path(project_dir).resolve()
         loader = ProjectLoader(project_dir, self.defs, main_inputs=MainInputs(root, persist=not self.readonly),
-                               stars=Stars(root, persist=not self.readonly))
+                               stars=Stars(root, persist=not self.readonly),
+                               workspaces=Workspaces(root, persist=not self.readonly))
         if not loader.is_project() and not self._generate_pipeline(loader.project_dir):
             if self.snapshot is None:
                 self._update_status()
@@ -549,6 +561,7 @@ class MainWindow(QMainWindow):
         self.loader = loader
         self.snapshot = None
         self.current = None
+        self.workspaces.set_store(loader.workspaces)  # every job shown
         self._thread = QThread(self)
         self._worker = LoaderWorker(loader)
         self._worker.moveToThread(self._thread)
@@ -627,6 +640,7 @@ class MainWindow(QMainWindow):
         self.tree.set_snapshot(snap)
         self.graph.set_snapshot(snap)
         self.actions.set_snapshot(snap)
+        self.workspaces.set_snapshot(snap)  # before the filter: the workspace shown may be gone
         if self.tree.proxy.is_active():  # what the filter shows may have changed; without one, all is shown
             self._apply_filter()
         if self._summary_worker is not None:
@@ -983,6 +997,7 @@ class MainWindow(QMainWindow):
             return
         self.current = name
         self.actions.set_current(name)
+        self.workspaces.set_current(name)
         self.graph.select_job(name)
         self.info.show_job(self.snapshot, name)
         self.logs.show_job(self.snapshot.project_dir / name)
@@ -995,8 +1010,40 @@ class MainWindow(QMainWindow):
 
     def _apply_filter(self) -> None:
         statuses = STATUS_FILTERS[self.status_filter.currentText()]
-        self.tree.set_filter(self.search.text(), statuses, self.hide_failed.isChecked(), self.starred_only.isChecked())
-        self.graph.set_dimmed(None if not self.tree.proxy.is_active() else set(self.tree.visible_jobs()))
+        members = self._workspace_jobs()
+        self.tree.set_filter(self.search.text(), statuses, self.hide_failed.isChecked(), self.starred_only.isChecked(),
+                             members)
+        visible = None if not self.tree.proxy.is_active() else set(self.tree.visible_jobs())
+        self.graph.set_dimmed(visible, visible - members if visible is not None and members is not None else set())
+        if self.current is not None and self.tree.current_job() is None and visible and self.current in visible:
+            self.tree.select_job(self.current, scroll=False)  # filtered out a moment ago (a new job, not yet in it)
+
+    def _workspace_jobs(self) -> set[str] | None:
+        """The jobs of the workspace shown (None: every job is)."""
+        name = self.workspaces.active()
+        if name is None:
+            return None
+        if self.snapshot is None or self.loader.workspaces is None:
+            return set()
+        # from the store, not the snapshot: one read before a change made here can arrive after it
+        return self.loader.workspaces.jobs(name) & self.snapshot.jobs.keys()
+
+    def _on_workspace(self, name: str | None) -> None:
+        """Another workspace shown: its jobs (the newest selected, if the one selected is not one of them), with
+        the tree centred on them."""
+        self._apply_filter()
+        if name is None or self.snapshot is None:
+            return
+        members = self._workspace_jobs() or set()
+        if not members:
+            self.statusBar().showMessage(f"Workspace “{name}” has no jobs yet: Job → Workspaces puts the selected "
+                                         "job in it, and the jobs made now go in it.", 10000)
+            return
+        if self.current not in members:
+            self.select_job([n for n in self.snapshot.jobs if n in members][-1])
+        else:
+            self.tree.select_job(self.current)  # scrolled to
+        self.graph.center_on_jobs(members)
 
     def _generate_pipeline(self, folder: Path) -> bool:
         """A folder without default_pipeline.star: if it has job folders, offer to generate one from them.

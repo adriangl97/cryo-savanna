@@ -94,6 +94,7 @@ class ActionsBase(QObject):
     select = Signal(str)  # select this job once it shows up
     message = Signal(str)  # short status message
     star = Signal(str, bool)  # star or unstar this job
+    created = Signal(object)  # [jobs] just added to the pipeline from this window (they join the workspace shown)
     editor_inputs = Signal(object)  # {job: [field labels]} the shown job editor takes inputs from ({}: none, or closed)
     runs = Signal(object)  # {job: Held}: the jobs runs still going are to run (Pipeliner.held_jobs), at each look
     stale_jobs = Signal(object)  # {job: Stale}: the finished jobs that are out of date (project/staleness.py)

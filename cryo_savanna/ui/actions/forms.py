@@ -372,6 +372,7 @@ class FormActions(_Base):
 
         def done(result):
             res, rec = result
+            self.created.emit([res.job])  # before it is selected: it is then in the workspace shown
             self.select.emit(res.job)
             verb = "scheduled" if rec is None else "started"
             text = f"{res.job.rstrip('/')} {verb}." + (" " + " ".join(res.warnings) if res.warnings else "")
@@ -434,6 +435,7 @@ class FormActions(_Base):
 
         def done(added):
             if added:
+                self.created.emit(added)
                 self.select.emit(added[0])
             verb = "scheduled" if schedule_only else "started"
             text = f"{len(added)} jobs {verb}: " + ", ".join(j.rstrip("/") for j in added) + "."

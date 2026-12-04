@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Iterable
 
 from qtpy.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from qtpy.QtGui import (
@@ -146,6 +147,8 @@ class JobNodeItem(QGraphicsItem):
         tip = [pr.name, pr.type_label, style.status_text(info.status, info.pending_update)]
         if info.starred:
             tip.append("starred")
+        if info.workspaces:
+            tip.append("workspaces: " + ", ".join(info.workspaces))
         if self.summary is not None:
             tip += self.summary.lines()
             if self.summary.failure:
@@ -622,13 +625,35 @@ class JobGraphView(QGraphicsView):
             for edge in self.edges:  # the links keep a colour
                 edge.set_highlight(edge.highlighted)
 
-    def set_dimmed(self, visible: set[str] | None) -> None:
-        """Fade jobs not in ``visible`` (the tree filter); None shows everything normally."""
+    def set_dimmed(self, visible: set[str] | None, outside: set[str] = frozenset()) -> None:
+        """Fade jobs not in ``visible`` (the tree filter); None shows everything normally. ``outside``: visible jobs
+        shown only as the ancestors of the jobs of a workspace, half faded."""
+        def opacity(name: str) -> float:
+            return 1.0 if visible is None else 0.2 if name not in visible else 0.45 if name in outside else 1.0
         for name, item in self.nodes.items():
-            item.setOpacity(1.0 if visible is None or name in visible else 0.2)
+            item.setOpacity(opacity(name))
         for e in self.edges:
-            on = visible is None or (e.parent_job in visible and e.child_job in visible)
-            e.setOpacity(1.0 if on else 0.15)
+            if visible is not None and not (e.parent_job in visible and e.child_job in visible):
+                e.setOpacity(0.15)
+            else:
+                e.setOpacity(min(opacity(e.parent_job), opacity(e.child_job)))
+
+    def center_on_jobs(self, names: Iterable[str]) -> None:
+        """Centre the view on these jobs, zoomed out as far as needed (to the size fit() would take, at most) for
+        them all to be seen, never zoomed in."""
+        rects = [self.nodes[n].sceneBoundingRect() for n in names if n in self.nodes]
+        if not rects:
+            return
+        r = rects[0]
+        for x in rects[1:]:
+            r = r.united(x)
+        r = r.adjusted(-20, -20, 20, 20)
+        view = self.viewport().rect()
+        s = self.transform().m11()
+        need = min(view.width() / r.width(), view.height() / r.height()) if r.width() and r.height() else s
+        if need < s:
+            self.zoom(need / s)
+        self.centerOn(r.center())
 
     def edges_of(self, name: str) -> list[EdgeItem]:
         return self._edges_by_job.get(name, [])

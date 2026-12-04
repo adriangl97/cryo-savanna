@@ -53,6 +53,14 @@ sent, so a slow connection stays usable.
   **Job → Star** (Ctrl+B, or right-click) marks a job with ★ in the list and on its card in the tree;
   "★ Starred" shows only the starred jobs and the jobs they come from. Stars are saved in the project
   (`.cryo-savanna/stars.json`, for everyone who opens it; with `--readonly`, for the session only).
+- **Workspaces** group jobs, to work on one part of a project at a time. The drop-down at the start of the filter row picks the one shown: its jobs, with the jobs
+  they come from greyed in the list and faded in the tree, which is centred on them. "All jobs" shows
+  every job. A job can be in any number of workspaces. **Job → Workspaces** (or right-click) puts the
+  selected job in a workspace or takes it out; "Add with downstream jobs" puts it in with every job that
+  uses its outputs, directly or not.
+  The **Workspace** menu (and the drop-down) makes, renames and deletes them; deleting one leaves its
+  jobs in the project. Workspaces are saved in the project (`.cryo-savanna/workspaces.json`, for
+  everyone who opens it; with `--readonly`, for the session only).
 - **Right, top: the selected job.** Overview (status, results, inputs and outputs with links to the
   jobs that made or used them, SLURM history), Options (the job's settings, changed ones in bold),
   then its results (below). ⧉ or Ctrl+Shift+P opens a result in its own window.

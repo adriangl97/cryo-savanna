@@ -87,6 +87,7 @@ class PipelineActions(_Base):
         def write(result, jobs, statuses):
             def done(added):
                 if added:
+                    self.created.emit(list(added))
                     self.select.emit(added[-1])
             self._run(f"Add {len(jobs)} job(s)", lambda: write_pipeline(project, result, jobs, statuses), done)
 
