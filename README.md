@@ -43,6 +43,7 @@ and can be used interchangeably, even at the same time, on the same project.
 - Workspaces to organise the jobs of a big project: pick one in the filter row to see its jobs
   (with the jobs they come from greyed), put a job in one with or without its downstream jobs, and new
   jobs go in the workspace shown. A job can be in several workspaces.
+- Arrange the tree by hand (Edit): drag cards, several at once, with snapping guides. It is saved with the project.
 - An Options tab for every job, with the settings that differ from the defaults in bold.
 - Live updates: jobs started from RELION's GUI or a script appear on their own, and the views of a
   running job follow its new files.

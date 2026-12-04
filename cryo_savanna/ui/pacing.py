@@ -11,6 +11,12 @@ hands them over together (the latest position of a drag, the sum of the wheel's 
 ends where it would have and only the frames in between are left out. Frames are spaced by at least
 as long as the last one took to draw, which over X11 includes handing it to the connection.
 
+Over X11 a frame handed to the connection may still be on its way (an ssh tunnel takes it as fast as it can, the
+X server gets it later): frames sent faster than the connection carries them wait in it, and the view lags behind
+the mouse by all of them. So on X11 (xcb) the pacer waits after each frame for an answer from the X server (a
+round trip, ``QGuiApplication.sync``): it has the frame, the next one can go. Over a slow connection the frames
+come as fast as it carries them, never piling up; on the machine's own display the wait is not felt.
+
 Clicks, presses and releases are never held: the moves held back are handed over before them.
 Moves without a button pressed (hovering) pass at once.
 """
@@ -20,13 +26,18 @@ from __future__ import annotations
 import time
 
 from qtpy.QtCore import QEvent, QObject, Qt, QTimer
-from qtpy.QtGui import QMouseEvent, QWheelEvent
+from qtpy.QtGui import QGuiApplication, QMouseEvent, QWheelEvent
 from qtpy.QtWidgets import QApplication, QSplitter, QWidget
 
 MIN_FRAME_S = 0.03  # at least this long between two frames of a drag or of the wheel
 
 _FLUSH_FIRST = (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick, QEvent.Leave,
                 QEvent.FocusOut, QEvent.Hide)
+
+
+def round_trip() -> bool:
+    """Wait for the X server after a frame (see the module): on X11 only."""
+    return QGuiApplication.platformName() == "xcb"
 
 
 def _copy_mouse(e: QMouseEvent) -> QMouseEvent:
@@ -55,9 +66,10 @@ class FramePacer(QObject):
         self._next = 0.0  # time.monotonic() from which the next events may be handed over
         self._sent: float | None = None  # when events were handed over whose frame is not drawn yet
         self._sending = False
+        self._waiting = False  # for the X server's answer (events are handled meanwhile: none handed over)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.release)
+        self._timer.timeout.connect(self._due)
         widget.installEventFilter(self)
 
     def eventFilter(self, obj, e) -> bool:
@@ -82,6 +94,10 @@ class FramePacer(QObject):
         if not self._timer.isActive():  # after the events already waiting, so that they are gathered too
             self._timer.start(max(0, round((self._next - time.monotonic()) * 1000)))
 
+    def _due(self) -> None:
+        if not self._waiting:  # else once the answer is in (_drawn)
+            self.release()
+
     def release(self) -> None:
         """Hand over the events held back, now."""
         self._timer.stop()
@@ -99,13 +115,25 @@ class FramePacer(QObject):
             self._sending = False
 
     def _drawn(self) -> None:
+        if self._sent is None or self._waiting:
+            return
+        synced = round_trip()
+        if synced:
+            self._waiting = True
+            try:
+                QGuiApplication.sync()  # the X server has the frame: none waits in the connection
+            finally:
+                self._waiting = False
         if self._sent is None:
             return
-        took = time.monotonic() - self._sent
-        self._next = self._sent + max(MIN_FRAME_S, 2 * took)  # as long again idle: the connection catches up
+        now = time.monotonic()
+        if synced:
+            self._next = max(self._sent + MIN_FRAME_S, now)
+        else:  # handed to the connection, maybe not yet carried: as long again idle, so that it catches up
+            self._next = self._sent + max(MIN_FRAME_S, 2 * (now - self._sent))
         self._sent = None
-        if self._timer.isActive():
-            self._timer.start(max(0, round((self._next - time.monotonic()) * 1000)))
+        if self._timer.isActive() or self._move is not None or self._turn is not None:
+            self._timer.start(max(0, round((self._next - now) * 1000)))
 
 
 def pace_splitters(root: QWidget) -> None:

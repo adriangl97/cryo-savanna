@@ -39,6 +39,7 @@ from cryo_savanna.images.cache import ThumbCache
 from cryo_savanna.jobdefs.model import JobDefs
 from cryo_savanna.project import tomo_select
 from cryo_savanna.project.gpu_queue import GpuQueue, Usage, usage
+from cryo_savanna.project.arrangement import Arrangement
 from cryo_savanna.project.main_inputs import MainInputs
 from cryo_savanna.project.rebuild import find_job_dirs
 from cryo_savanna.project.slurm import QueueState, SlurmClient, SlurmError, SlurmMonitor
@@ -346,6 +347,10 @@ class MainWindow(QMainWindow):
         self.views.currentChanged.connect(
             lambda i: self.graph.controls.setVisible(self.views.widget(i) is self.graph))
         self.graph.controls.setVisible(self.views.currentWidget() is self.graph)
+        editor = self.graph.editor  # Edit: the tree's cards arranged by hand (ui/graph_edit.py)
+        editor.save_requested.connect(self._save_arrangement)
+        editor.message.connect(lambda m: self.statusBar().showMessage(m, 15000))
+        editor.editing_changed.connect(lambda on: on and self.views.setCurrentWidget(self.graph))
         left = QWidget()
         lv = QVBoxLayout(left)
         lv.setContentsMargins(4, 4, 0, 4)
@@ -441,6 +446,9 @@ class MainWindow(QMainWindow):
         view = mb.addMenu("View")
         for a in (self.act_tree, self.act_graph, self.act_fit):
             view.addAction(a)
+        arrange = view.addMenu("Tree layout")
+        for a in (self.graph.editor.act_edit, None, *self.graph.editor.tools):
+            arrange.addSeparator() if a is None else arrange.addAction(a)
         self.act_tomo = QAction("Tomography job menu", self)
         self.act_tomo.setCheckable(True)
         self.act_tomo.setChecked(self.tomo)
@@ -553,7 +561,10 @@ class MainWindow(QMainWindow):
         root = Path(project_dir).resolve()
         loader = ProjectLoader(project_dir, self.defs, main_inputs=MainInputs(root, persist=not self.readonly),
                                stars=Stars(root, persist=not self.readonly),
-                               workspaces=Workspaces(root, persist=not self.readonly))
+                               workspaces=Workspaces(root, persist=not self.readonly),
+                               arrangement=Arrangement(root, persist=not self.readonly))
+        if not self.graph.editor.finish():  # the tree's arrangement being edited: saved, discarded or kept on
+            return
         if not loader.is_project() and not self._generate_pipeline(loader.project_dir):
             if self.snapshot is None:
                 self._update_status()
@@ -980,6 +991,20 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{job.rstrip('/')}: {'starred' if on else 'star removed'}", 6000)
         self.refresh()  # a new stars stamp: a quick rebuild, no new read of the pipeline
 
+    def _save_arrangement(self, positions) -> None:
+        """Edit turned off with Save: the tree's cards as arranged (None: the automatic layout again)."""
+        store = self.loader.arrangement if getattr(self, "loader", None) is not None else None
+        if store is None:
+            return
+        try:
+            store.save(positions, self.snapshot.jobs if self.snapshot is not None else ())
+        except OSError as e:
+            QMessageBox.warning(self, "Tree layout", f"Cannot save the arrangement: {e}")
+            return
+        if self.readonly:
+            self.statusBar().showMessage("Arrangement kept for this session (read-only).", 6000)
+        self.refresh()  # a new stamp: a quick rebuild, no new read of the pipeline
+
     # ------------------------------------------------------------------ selection
     def _select_soon(self, name: str) -> None:
         """Select a job now, or as soon as it shows up in the pipeline."""
@@ -1086,6 +1111,9 @@ class MainWindow(QMainWindow):
         self.actions.hide_editor()
 
     def closeEvent(self, e) -> None:
+        if not self.graph.editor.finish():  # the tree's arrangement being edited: cancelled, the window stays
+            e.ignore()
+            return
         s = self.settings
         s.setValue("geometry", self.saveGeometry())
         s.setValue("split", self.split.saveState())

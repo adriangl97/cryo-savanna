@@ -19,6 +19,7 @@ from pathlib import Path
 from cryo_savanna.jobdefs.external_jobs import EXTERNAL, program_title
 from cryo_savanna.jobdefs.model import JobDefs
 from cryo_savanna.project import references
+from cryo_savanna.project.arrangement import Arrangement
 from cryo_savanna.project.jobstar import JobStar
 from cryo_savanna.project.lineage import job_holding, primary_parents
 from cryo_savanna.project.main_inputs import MainInputs
@@ -82,6 +83,8 @@ class ProjectSnapshot:
     pipeline_stamp: Stamp
     loaded_at: float
     workspaces: tuple[str, ...] = ()  # every workspace of the project, in order (project/workspaces.py)
+    arrangement: dict[str, tuple[float, float]] = field(default_factory=dict)  # the tree's cards placed by hand
+    arrangement_stamp: tuple | None = None  # changes when the arrangement does (project/arrangement.py)
 
     def workspace_jobs(self, name: str) -> set[str]:
         """The jobs of the pipeline in workspace ``name``."""
@@ -125,11 +128,11 @@ class ProjectLoader:
 
     def __init__(self, project_dir: str | os.PathLike, defs: JobDefs | None = None, pipeline_name: str = "default",
                  main_inputs: MainInputs | None = None, stars: Stars | None = None,
-                 workspaces: Workspaces | None = None):
+                 workspaces: Workspaces | None = None, arrangement: Arrangement | None = None):
         """``main_inputs``: the main inputs chosen in cryo-savanna (project/main_inputs.py); a change to
         them is picked up by the next refresh, like a change of the pipeline. ``stars``: the starred
         jobs (project/stars.py), also picked up by the next refresh, as are ``workspaces``
-        (project/workspaces.py)."""
+        (project/workspaces.py) and the tree's ``arrangement`` (project/arrangement.py)."""
         self.project_dir = Path(project_dir).resolve()
         self.main_inputs = main_inputs
         self._main_stamp: tuple | None = None
@@ -137,6 +140,8 @@ class ProjectLoader:
         self._stars_stamp: tuple | None = None
         self.workspaces = workspaces
         self._workspaces_stamp: tuple | None = None
+        self.arrangement = arrangement
+        self._arrangement_stamp: tuple | None = None
         self.defs = defs or JobDefs.load()
         self.pipeline_path = self.project_dir / f"{pipeline_name}_pipeline.star"
         self.pipeline_name = pipeline_name
@@ -176,7 +181,9 @@ class ProjectLoader:
         live = self._live_stamps(old.pipeline)
         starred = self.stars.stamp() if self.stars is not None else None
         grouped = self.workspaces.stamp() if self.workspaces is not None else None
-        if live != self._live or starred != self._stars_stamp or grouped != self._workspaces_stamp:
+        placed = self.arrangement.stamp() if self.arrangement is not None else None
+        if live != self._live or starred != self._stars_stamp or grouped != self._workspaces_stamp \
+                or placed != self._arrangement_stamp:
             self._snapshot = self._rebuild(old.pipeline, old.pipeline_stamp, old, live)
             return self._snapshot
         return None
@@ -225,6 +232,9 @@ class ProjectLoader:
             self._workspaces_stamp = self.workspaces.stamp()
         groups = self.workspaces.all() if self.workspaces is not None else {}
         in_groups: dict[str, list[str]] = {}
+        if self.arrangement is not None:
+            self._arrangement_stamp = self.arrangement.stamp()
+        placed = self.arrangement.positions() if self.arrangement is not None else {}
         for ws, members in groups.items():
             for job in members:
                 in_groups.setdefault(job, []).append(ws)
@@ -251,7 +261,8 @@ class ProjectLoader:
             else:
                 info.status, info.pending_update = self._effective_status(info.process)
                 info.modified = self._modified(name)
-        snap = ProjectSnapshot(self.project_dir, pipeline, jobs, roots, st, time.time(), tuple(groups))
+        snap = ProjectSnapshot(self.project_dir, pipeline, jobs, roots, st, time.time(), tuple(groups),
+                               placed, self._arrangement_stamp)
         self._live = live
         return snap
 

@@ -9,7 +9,7 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("pyqtgraph")
 
 from qtpy.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
-from qtpy.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
+from qtpy.QtGui import QGuiApplication, QMouseEvent, QWheelEvent  # noqa: E402
 from qtpy.QtWidgets import QApplication, QLabel, QSplitter, QWidget  # noqa: E402
 
 from cryo_savanna.ui import pacing  # noqa: E402
@@ -61,6 +61,37 @@ def test_drag_moves_and_wheel_steps_are_gathered(qtbot):
     _mouse(w, QEvent.MouseButtonRelease, 9)  # the move held back first, then the release at once
     assert w.events[3:] == [("move", 9), ("release", 9)]
     assert not pacer._timer.isActive()
+
+
+def test_on_x11_each_frame_waits_for_the_x_server(qtbot, monkeypatch):
+    class Drawn(Recorder):
+        def mouseMoveEvent(self, e):
+            super().mouseMoveEvent(e)
+            self.update()  # a frame for each move handed over
+
+    w = Drawn()
+    w.resize(50, 20)
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitExposed(w)
+    pacer = pacing.FramePacer(w)
+    synced = []
+
+    def sync():  # the answer takes a while: moves come meanwhile, and are held
+        synced.append(len(w.events))
+        _mouse(w, QEvent.MouseMove, 10 + len(synced))
+        QApplication.processEvents()
+
+    monkeypatch.setattr(pacing, "round_trip", lambda: True)
+    monkeypatch.setattr(QGuiApplication, "sync", staticmethod(sync))
+    _mouse(w, QEvent.MouseButtonPress, 0)
+    _mouse(w, QEvent.MouseMove, 1)
+    qtbot.waitUntil(lambda: len(synced) >= 2)
+    _mouse(w, QEvent.MouseButtonRelease, 30)
+    moves = [x for kind, x in w.events if kind == "move"]
+    assert moves[0] == 1 and moves[1] == 11  # the move that came while waiting, after the answer
+    assert all(b - a == 1 for a, b in zip(synced, synced[1:]))  # one move handed over per answer, none while waiting
+    assert w.events[-1] == ("release", 30) and not pacer._waiting
 
 
 def test_hovering_is_not_held(qtbot):

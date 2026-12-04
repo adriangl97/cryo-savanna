@@ -61,6 +61,16 @@ sent, so a slow connection stays usable.
   The **Workspace** menu (and the drop-down) makes, renames and deletes them; deleting one leaves its
   jobs in the project. Workspaces are saved in the project (`.cryo-savanna/workspaces.json`, for
   everyone who opens it; with `--readonly`, for the session only).
+- **Arranging the tree by hand:** **Edit** at the end of the tree's controls (or View → Tree layout)
+  lets you drag cards. The selected cards move together, snapping to the edges and middles of the
+  cards in view, with dashed guides (hold Alt to place freely). Drag on empty space to select the
+  cards in a box, Ctrl/Shift+click to add or take one, and pan with the middle button or Space+drag.
+  While editing, **Undo**/**Redo** (Ctrl+Z, Ctrl+Shift+Z, with the tree focused) step through the
+  changes; **Reset selected** puts the selected cards back as the automatic layout has them, below
+  the card of the job they come from wherever it now is; **Reset all…** goes back to the automatic
+  layout. Turning Edit off asks whether to save the arrangement
+  for the project (`.cryo-savanna/layout.json`, for everyone who opens it; with `--readonly`, for the
+  session only) or discard the changes. One arrangement serves every workspace.
 - **Right, top: the selected job.** Overview (status, results, inputs and outputs with links to the
   jobs that made or used them, SLURM history), Options (the job's settings, changed ones in bold),
   then its results (below). ⧉ or Ctrl+Shift+P opens a result in its own window.
