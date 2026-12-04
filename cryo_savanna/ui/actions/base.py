@@ -129,6 +129,10 @@ class ActionsBase(QObject):
         self._look_signals.done.connect(self._on_look)
         self._look_signals.error.connect(lambda msg: self._on_look(None))
         self._looking = self._look_again = False
+        self._hung_signals = _Signals()  # runs whose relion_pipeliner lost its job (end_hung_runs)
+        self._hung_signals.done.connect(self._on_hung_ended)
+        self._hung_signals.error.connect(lambda msg: self._on_hung_ended([]))
+        self._ending_hung = False
         self.slurm: SlurmMonitor | None = None  # of the project
         self._marked_lost: set[tuple[str, str]] = set()  # (job, SLURM id) already marked (mark_lost)
         self.queue: QueueState | None = None  # from the main window's monitor
@@ -245,6 +249,22 @@ class ActionsBase(QObject):
                         | {r.id for r, _ in pl.stuck_runs(pipeline, held)}) if pl is not None else 0
         stale = checker.check(pipeline) if checker is not None and pipeline is not None else {}
         return ops is not None and bool(ops.trash()), stoppable, held, stale
+
+    def end_hung_runs(self) -> None:
+        """Now and then (the window's clock): end the runs whose relion_pipeliner still waits although their jobs
+        ended (Pipeliner.hung_runs), so that their GPUs and threads are free again. In the background."""
+        pl = self.pipeliner
+        if pl is None or self.readonly or self._ending_hung:
+            return
+        self._ending_hung = True
+        self._look_pool.start(_Task(pl.end_hung_runs, self._hung_signals))
+
+    def _on_hung_ended(self, ended) -> None:
+        self._ending_hung = False
+        if ended:
+            names = "; ".join(", ".join(j.rstrip("/") for j in r.jobs) for r in ended)
+            self.message.emit(f"Ended the relion_pipeliner of {names}: its jobs had ended, and it still waited")
+            self.changed.emit()
 
     def look_at_project_now(self) -> None:
         """_look_at_project, done at once (tests)."""

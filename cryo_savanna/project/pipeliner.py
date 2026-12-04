@@ -37,11 +37,12 @@ from pathlib import Path
 
 from cryo_savanna.env.child import external_environ
 from cryo_savanna.jobdefs import external_jobs
+from cryo_savanna.jobdefs.cli_tools import EXTERNAL, drop_own_inputs
 from cryo_savanna.project import processes, references, scratch, tomo_select
 from cryo_savanna.project.gpu_queue import GpuQueue, is_waiting
 from cryo_savanna.project.jobstar import JobStar
 from cryo_savanna.project.lock import PipelineLock
-from cryo_savanna.project.ops import TRASH_DIR, PipelineOps, placeholder
+from cryo_savanna.project.ops import TRASH_DIR, PipelineOps, is_hole, placeholder
 from cryo_savanna.project.pipeline import Pipeline
 from cryo_savanna.relion_consts import (
     RELION_JOB_ABORT_NOW,
@@ -58,6 +59,7 @@ ABORT_SETTLE_S = 30.0  # wait_released: how long a job no run here runs has for 
 ABORT_RELEASE_S = 120.0  # wait_released: how long a run here has to see its killed job and end
 STUCK_GRACE_S = 30.0  # stuck_runs: a job's directory unchanged this long (not one being started)
 STUCK_END_S = 30.0  # end_stuck: how long a stuck run has to see its job's exit file and end by itself
+HUNG_GRACE_S = 300.0  # hung_runs: how long after its jobs ended a run's relion_pipeliner may still be there
 
 
 class PipelinerError(RuntimeError):
@@ -273,6 +275,9 @@ class Pipeliner:
         if pr.status == STATUS_RUNNING:
             raise PipelinerError(f"{job.rstrip('/')} is running: abort it first.")
         self._check_free([job])  # the run would run the new job, and looks it up by name meanwhile
+        jt = job_type_for_label(jobstar.type_label)
+        if (jt.label if jt is not None else jobstar.type_label) == EXTERNAL:
+            drop_own_inputs(jobstar, job)  # its old outputs as its inputs: it would wait for them for ever
         ops = PipelineOps(self.project_dir)
         # the old job's place is kept, and the new job (added at the end) is put there: as in RELION's GUI,
         # which runs it where it was, no job moves (RELION's pipeliners keep running jobs by their place)
@@ -381,6 +386,7 @@ class Pipeliner:
         if not jobs:
             raise PipelinerError("no jobs to run")
         self._check_free(jobs)
+        self._drop_holes()
         jobstars: dict[str, JobStar] = {}
         for job in jobs:  # scheduled earlier, perhaps by another cryo-savanna (or the project's copy was removed)
             try:
@@ -416,6 +422,18 @@ class Pipeliner:
         if threads > limit > 0:
             self.oversubscribed.append(rec)
         return rec
+
+    def _drop_holes(self) -> None:
+        """Before a run starts: the places that deletions kept while relion_pipeliners ran (PipelineOps.delete)
+        are dropped once none runs."""
+        try:
+            if not any(is_hole(n) for n in Pipeline.read(self.project_dir).processes):
+                return
+            ops = PipelineOps(self.project_dir)
+            if not ops.pipeliners_running():
+                ops.drop_holes()
+        except (OSError, ValueError, RuntimeError):  # (a PipelineError, LockError): the next run tries again
+            pass
 
     def _first_inputs(self, jobs: list[str]) -> list[str]:
         """The input files of the first of a run's jobs, as the pipeline has them (RELION's pipeliner waits for
@@ -665,6 +683,64 @@ class Pipeliner:
                                      f"{job.rstrip('/')}: {len(started)} process(es) of it run. Force abort it "
                                      "(Job → Abort…), then mark it as failed or overwrite it.")
 
+    def hung_runs(self, pipeline: Pipeline | None = None, now: float | None = None) -> list[RunRecord]:
+        """Runs started here whose relion_pipeliner is still there HUNG_GRACE_S after the job it is at ended: none
+        of its jobs is Scheduled or Running any more, or the first that is, is Running with its exit file. RELION's
+        pipeliner waits for a job by its place in the pipeline, which it reads only now and then: when the job
+        moved (a job above it deleted, by RELION's GUI or an older cryo-savanna, which keep no place for it), it
+        looks at another place, and waits for ever, keeping its run's GPUs and threads (the local queue). Not a
+        repeating run (it waits between its rounds), nor one still waiting for its GPUs or threads."""
+        p = pipeline if pipeline is not None else Pipeline.read(self.project_dir)
+        now = time.time() if now is None else now
+        here = socket.gethostname()
+        out = []
+        for rec in self.runs():
+            if rec.host != here or rec.repeat > 1 or now - rec.started < HUNG_GRACE_S:
+                continue
+            ahead = [j for j in rec.jobs if j in p.processes and p.processes[j].status in (STATUS_SCHEDULED,
+                                                                                             STATUS_RUNNING)]
+            if ahead and not (p.processes[ahead[0]].status == STATUS_RUNNING and _exit_file(self.project_dir / ahead[0])):
+                continue
+            ended = [t for t in (_exit_time(self.project_dir / j) for j in rec.jobs) if t is not None]
+            if now - max(ended, default=rec.started) < HUNG_GRACE_S or rec.is_alive() is not True:
+                continue
+            args = _command_line(rec.pid)
+            if args is None or is_waiting(args) or _run_jobs(args) != rec.jobs:
+                continue  # (a number given out again, to another program)
+            out.append(rec)
+        return out
+
+    def end_hung(self, rec: RunRecord) -> list[str]:
+        """End a run of hung_runs (end_run: under the pipeline lock), and set the jobs it left Running with an exit
+        file as RELION's pipeliner would have (PipelineOps.complete). Returns those jobs."""
+        names = ", ".join(j.rstrip("/") for j in rec.jobs)
+        self.end_run(rec, f"the run of {names}, whose relion_pipeliner lost its job")
+        try:
+            with open(self.project_dir / rec.log, "a") as fh:
+                fh.write(f" ++++ cryo-savanna, {time.ctime()}: ended this relion_pipeliner ({rec.pid}): its jobs had "
+                         "ended, and it still waited (the job it waited for had moved in the pipeline)\n")
+        except OSError:
+            pass
+        ops, done = PipelineOps(self.project_dir), []
+        for job in rec.jobs:
+            try:
+                if ops.complete(job) is not None:
+                    done.append(job)
+            except (OSError, ValueError, RuntimeError):  # (a LockError): the GUI's next check sets it
+                pass
+        return done
+
+    def end_hung_runs(self) -> list[RunRecord]:
+        """End every run of hung_runs (the window does this now and then). Returns those ended."""
+        ended = []
+        for rec in self.hung_runs():
+            try:
+                self.end_hung(rec)
+            except PipelinerError:
+                continue
+            ended.append(rec)
+        return ended
+
     def end_stuck(self, rec: RunRecord, job: str, wait_s: float | None = None) -> None:
         """End a run whose job no longer runs (stuck_runs; or one whose processes cannot be found here): write
         the job's RELION_JOB_EXIT_ABORTED, which its relion_pipeliner waits for, so that it sets the job Aborted
@@ -819,6 +895,29 @@ class Pipeliner:
 def _exit_file(job_dir: Path) -> bool:
     """Whether a job wrote one of RELION's exit files (it ended)."""
     return any((job_dir / f).exists() for f in processes.EXITS)
+
+
+def _exit_time(job_dir: Path) -> float | None:
+    """When a job wrote its exit file (the latest of them); None when it wrote none."""
+    times = []
+    for f in processes.EXITS:
+        try:
+            times.append((job_dir / f).stat().st_mtime)
+        except OSError:
+            pass
+    return max(times, default=None)
+
+
+def _run_jobs(args: list[str]) -> list[str] | None:
+    """The jobs a relion_pipeliner runs (--RunJobs "A/job001/ B/job002/"), from its arguments."""
+    if "--RunJobs" not in args:
+        return None
+    words = []
+    for a in args[args.index("--RunJobs") + 1:]:
+        if a.startswith("--"):
+            break
+        words += a.split()
+    return words
 
 
 def _command_line(pid: int) -> list[str] | None:

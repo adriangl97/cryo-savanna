@@ -442,3 +442,83 @@ def test_run_scheduled_starts_nothing_when_a_job_is_in_a_run_already(spa_copy, m
     finally:
         proc.kill()
         proc.wait()
+
+
+# ---------------------------------------------------------------------------- runs whose pipeliner lost its job
+
+def _pipeliner_run(project: Path, rid: str, jobs: list[str], started: float, running: list[str] | None = None,
+                   repeat: int = 1):
+    """A run record whose relion_pipeliner is a process of this test that runs ``running`` (its jobs)."""
+    import json
+    import socket
+    import sys
+    from dataclasses import asdict
+
+    from cryo_savanna.project.pipeliner import RunRecord
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "relion_pipeliner", "--RunJobs",
+                             " ".join(running or jobs), "--schedule", "cryo-savanna"], cwd=project)
+    rec = RunRecord(rid, jobs, "cryo-savanna", proc.pid, socket.gethostname(), "me", started, [], repeat,
+                    log=f"{GUI_DIR}/runs/{rid}.log")
+    runs = project / GUI_DIR / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    (runs / f"{rid}.json").write_text(json.dumps(asdict(rec)))
+    return proc, rec
+
+
+def _ended(project: Path, job: str, ago: float) -> None:
+    """The job wrote its exit file ``ago`` seconds ago, and lists an output in RELION_OUTPUT_NODES.star."""
+    d = project / job
+    (d / "extra.star").write_text("data_\n")
+    (d / "RELION_OUTPUT_NODES.star").write_text(
+        f"\n# version 50001\n\ndata_output_nodes\n\nloop_\n_rlnPipeLineNodeName #1\n_rlnPipeLineNodeTypeLabel #2\n"
+        f"{job}extra.star ProcessData.star\n\n")
+    exit_file = d / "RELION_JOB_EXIT_SUCCESS"
+    exit_file.touch()
+    then = time.time() - ago
+    os.utime(exit_file, (then, then))
+
+
+def test_a_run_whose_pipeliner_lost_its_job_is_ended(spa_copy):
+    """RELION's pipeliner waits for its job by its place in the pipeline: when the job moved (a job above it
+    deleted without keeping its place), it never sees it end, and keeps its run's GPUs and threads. Such a run
+    is ended, and the job set as the pipeliner would have."""
+    job = "Polish/job015/"  # Running in the pipeline
+    _ended(spa_copy, job, 3600)
+    proc, rec = _pipeliner_run(spa_copy, "h1", [job], time.time() - 4000)
+    try:
+        pl = Pipeliner(spa_copy, exe="relion_pipeliner", environ={})
+        assert [r.id for r in pl.hung_runs()] == ["h1"]
+        ended = pl.end_hung_runs()
+        assert [r.id for r in ended] == ["h1"] and proc.wait(timeout=10) is not None
+        p = Pipeline.read(spa_copy)
+        assert p.processes[job].status == "Succeeded" and f"{job}extra.star" in p.processes[job].outputs
+        assert "ended this relion_pipeliner" in (spa_copy / rec.log).read_text()
+        assert pl.hung_runs() == []
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_runs_that_are_not_hung_are_left_alone(spa_copy):
+    pl = Pipeliner(spa_copy, exe="relion_pipeliner", environ={})
+    job = "Polish/job015/"
+    started = time.time() - 4000
+    procs = []
+    try:
+        procs.append(_pipeliner_run(spa_copy, "a", [job], started)[0])
+        assert pl.hung_runs() == []  # its job runs (no exit file): stuck_runs' business, if anything
+        _ended(spa_copy, job, 10)
+        assert pl.hung_runs() == []  # just ended: the pipeliner sees it at its next look
+        _ended(spa_copy, job, 3600)
+        assert [r.id for r in pl.hung_runs()] == ["a"]
+        assert pl.hung_runs(now=started + 60) == []  # (a run that just started)
+        (spa_copy / GUI_DIR / "runs" / "a.json").unlink()
+        procs.append(_pipeliner_run(spa_copy, "b", [job], started, repeat=3)[0])  # waits between its rounds
+        procs.append(_pipeliner_run(spa_copy, "c", ["Class2D/job006/"], started, running=["Select/job007/"])[0])
+        assert pl.hung_runs() == []  # c: its number given out again, to another pipeliner
+        procs.append(_pipeliner_run(spa_copy, "d", [job, "Refine3D/job016/"], started)[0])
+        assert [r.id for r in pl.hung_runs()] == ["d"]  # at a job that ended, with one Scheduled after it
+    finally:
+        for proc in procs:
+            proc.kill()
+            proc.wait()

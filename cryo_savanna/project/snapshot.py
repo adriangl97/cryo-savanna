@@ -22,6 +22,7 @@ from cryo_savanna.project import references
 from cryo_savanna.project.jobstar import JobStar
 from cryo_savanna.project.lineage import job_holding, primary_parents
 from cryo_savanna.project.main_inputs import MainInputs
+from cryo_savanna.project.ops import keeps_place
 from cryo_savanna.project.pipeline import Pipeline, Process
 from cryo_savanna.project.stars import Stars
 from cryo_savanna.project.workspaces import Workspaces
@@ -229,6 +230,8 @@ class ProjectLoader:
                 in_groups.setdefault(job, []).append(ws)
         jobs: dict[str, JobInfo] = {}
         for name, pr in pipeline.processes.items():
+            if keeps_place(name):  # only a place in the pipeline (an overwrite, a deletion while runs go)
+                continue
             primary = parents[name]
             maps = refs.get(name, {})
             others = [x for x in dict.fromkeys(pipeline.parents(name) + list(maps.values())) if x not in (primary, name)]

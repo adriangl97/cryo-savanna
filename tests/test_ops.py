@@ -11,6 +11,7 @@ of a project and with cryo-savanna in another, then compares the two directory t
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -488,3 +489,63 @@ def test_undelete_refuses_to_move_into_an_existing_directory(spa_copy):
         ops.undelete(spa_copy / "Trash/Class2D/job018/deleted_pipeline.star")
     assert not (spa_copy / "Class2D/job018/job018").exists()
     assert "Class2D/job018/" not in Pipeline.read(spa_copy).processes
+
+
+def test_a_job_deleted_while_runs_go_keeps_its_place(spa_copy):
+    """RELION's pipeliners wait for a job by its place in the pipeline: a job deleted above it while they run
+    leaves a hole there (hidden in the window), so nothing moves; the next delete once none runs drops them."""
+    from cryo_savanna.project.ops import keeps_place
+    from cryo_savanna.project.snapshot import ProjectLoader
+    ops = PipelineOps(spa_copy)
+    before = list(Pipeline.read(spa_copy).processes)
+    assert before.index("LocalRes/job017/") == 16
+    ops.delete("LocalRes/job017/", hold_places=True)
+    p = Pipeline.read(spa_copy)
+    assert list(p.processes) == before[:16] + ["LocalRes/job017.deleted/"] + before[17:]
+    h = p.processes["LocalRes/job017.deleted/"]
+    assert (h.status, h.inputs, h.outputs) == ("Failed", [], []) and (spa_copy / "Trash/LocalRes/job017").is_dir()
+    assert "LocalRes/job017.deleted/" not in ProjectLoader(spa_copy).refresh().jobs
+    # undeleted (at the end, as RELION does) and deleted again while the hole is there: a hole of its own
+    ops.undelete(spa_copy / "Trash/LocalRes/job017/deleted_pipeline.star")
+    ops.delete("LocalRes/job017/", hold_places=True)
+    assert list(Pipeline.read(spa_copy).processes)[16:] == ["LocalRes/job017.deleted/", "Class2D/job018/",
+                                                             "LocalRes/job017.deleted2/"]
+    # no pipeliner runs: the next delete drops the holes with its job
+    ops.delete("Class2D/job018/", hold_places=False)
+    after = list(Pipeline.read(spa_copy).processes)
+    assert after == before[:16] and not any(keeps_place(n) for n in after)
+
+
+def test_holes_are_dropped_before_a_run_once_no_pipeliner_runs(spa_copy):
+    from cryo_savanna.project.ops import is_hole
+    ops = PipelineOps(spa_copy)
+    ops.delete("LocalRes/job017/", hold_places=True)
+    assert ops.drop_holes() == ["LocalRes/job017.deleted/"]
+    assert not any(is_hole(n) for n in Pipeline.read(spa_copy).processes) and ops.drop_holes() == []
+
+
+def test_a_delete_keeps_places_while_a_pipeliner_runs_in_the_project(spa_copy, tmp_path):
+    """Found by its working directory: a pipeliner of another project does not count."""
+    import sys
+
+    from cryo_savanna.project import processes
+    other = tmp_path / "other"
+    other.mkdir()
+    cmd = [sys.executable, "-c", "import time; time.sleep(120)", "relion_pipeliner", "--RunJobs", "Polish/job015/"]
+    elsewhere = subprocess.Popen(cmd, cwd=other)
+    try:
+        time.sleep(0.3)
+        assert elsewhere.pid not in processes.pipeliners_in(spa_copy)
+        assert not PipelineOps(spa_copy).pipeliners_running()
+        here = subprocess.Popen(cmd, cwd=spa_copy)
+        try:
+            time.sleep(0.3)
+            assert processes.pipeliners_in(spa_copy) == [here.pid]
+            PipelineOps(spa_copy).delete("LocalRes/job017/")
+            assert "LocalRes/job017.deleted/" in Pipeline.read(spa_copy).processes
+        finally:
+            here.kill()
+            here.wait()
+    finally:
+        elsewhere.kill()
+        elsewhere.wait()

@@ -247,6 +247,25 @@ def lock_leftovers(project_dir: str | os.PathLike, lock_files: Iterable[str | os
     return [table[pid] for pid in pids if pid != pipeliner and not table[pid].zombie]
 
 
+def pipeliners_in(project_dir: str | os.PathLike, table: dict[int, Proc] | None = None) -> list[int]:
+    """The relion_pipeliners on this host that run jobs (--RunJobs: cryo-savanna's runs, RELION's GUI's
+    schedules) in the project, of any user: those whose working directory is the project, or cannot be read
+    (another user's, on Linux: it may be). Not the runs still waiting in gpu_wait.py (they read the pipeline when
+    they start). Raises ForceAbortError when the processes cannot be listed.
+
+    Such a pipeliner keeps the job it runs by its place in the pipeline (see PipelineOps.delete)."""
+    table = process_table() if table is None else table
+    project = Path(project_dir).resolve()
+    out = []
+    for p in table.values():
+        if p.zombie or not _PIPELINER.search(p.args) or "--RunJobs" not in p.args or "gpu_wait.py" in p.args:
+            continue
+        cwd = _cwd(p.pid)
+        if cwd is None or cwd == project:
+            out.append(p.pid)
+    return sorted(out)
+
+
 def _alive(procs: list[Proc]) -> list[Proc]:
     """Those still running: the same process (its command line, so not a new one given its number), not a zombie."""
     table = process_table()

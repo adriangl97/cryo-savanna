@@ -277,6 +277,7 @@ class MainWindow(QMainWindow):
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tree.refresh_times)
         self.clock.timeout.connect(self.graph.refresh_running)
+        self.clock.timeout.connect(self.actions.end_hung_runs)
         self.clock.start(30_000)
         self.queue_timer = QTimer(self)
         self.queue_timer.timeout.connect(self._poll_queue)
