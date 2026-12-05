@@ -463,7 +463,7 @@ def test_continue_aligns_again_only_tilt_series_with_another_thickness(project, 
     assert A.COL_ALIGN_Z in cols and [x[A.COL_ALIGN_Z] for x in s] == ["0"] * 3  # measured
     st = J.read_align_z(project, job)
     assert st.job_z == 0 and st.used == {"TS_01": 0, "TS_03": 0, "TS_43": 0} and st.to_align(NAMES) == []
-    assert st.measured["TS_01"] == pytest.approx(1620)
+    assert st.measured["TS_01"] == pytest.approx(1620) and st.axis["TS_01"] == pytest.approx(85.3)
 
     # another thickness for one tilt series, as the Tomograms view saves it: only that one again
     J.save_align_z(project, job, {"TS_03": 1200, "TS_01": 0})  # 0: the job's, left out
@@ -736,6 +736,8 @@ def test_tomograms_view_sets_the_alignment_thickness(qtbot, done_job):
     model = v.viewer.model
     col = {title: i + 1 for i, (_, title) in enumerate(model.columns)}  # column 0: row numbers
     assert model.index(0, col["Measured thickness (px)"]).data() == "300"
+    assert model.index(0, col["Tilt axis (°)"]).data() == "85.3"
+    assert col["Alignment thickness (px)"] < col["Tilt axis (°)"] < col["Tilt axis rotated"]
     # aligned with "measured" (0), the job now says 900: both would be aligned again
     assert model.index(0, col["Alignment thickness (px)"]).data() == "measured → 900"
     assert v.spin.value() == 900 and not v.save_btn.isEnabled()

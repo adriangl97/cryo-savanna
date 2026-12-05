@@ -7,7 +7,8 @@ to change for that tilt series alone.
 "Save" writes them into the job's options (job.star, tomo_align_z and tomo_rotate_axis); continuing the job
 aligns and reconstructs again only the tilt series whose thickness is not the one they were aligned with, and
 rotates (or turns back) only those whose rotation changed (the others keep their alignment and tomogram).
-The table gets the thickness AreTomo3 measured, the one each tilt series was aligned with, and its rotation.
+The table gets the thickness AreTomo3 measured, the one each tilt series was aligned with, the tilt axis angle
+of its alignment (AreTomo3's, from its .aln) and its rotation.
 """
 
 from __future__ import annotations
@@ -126,11 +127,14 @@ class AretomoTomogramsView(QWidget):
             measured.append(f"{thick / px:.0f}" if thick and px else "")
         model = self.viewer.model
         model.set_extra("_measured", "Measured thickness (px)", measured, position=1)
+        pos = 2
         if not st.use_input:
-            model.set_extra("_align_z", "Alignment thickness (px)", [self._cell(n) for n in ts.names], position=2)
+            model.set_extra("_align_z", "Alignment thickness (px)", [self._cell(n) for n in ts.names], position=pos)
+            pos += 1
+        axis = [f"{st.axis[n]:.1f}" if n in st.axis else "" for n in ts.names]
+        model.set_extra("_axis", "Tilt axis (°)", axis, position=pos)
         if st.recon:
-            model.set_extra("_rotated", "Tilt axis rotated", [self._rot_cell(n) for n in ts.names],
-                            position=2 if st.use_input else 3)
+            model.set_extra("_rotated", "Tilt axis rotated", [self._rot_cell(n) for n in ts.names], position=pos + 1)
 
     def _cell(self, name: str) -> str:
         st = self.settings

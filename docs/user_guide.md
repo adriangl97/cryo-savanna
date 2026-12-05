@@ -153,7 +153,7 @@ polling interval (Preferences, or `--poll`), and views of running jobs read new 
 - **Additional external jobs** (New job → Other programs, and the menu bar): programs that are not RELION's, run as External
   jobs and in the pipeline like any job. See [pytom template matching](#pytom-template-matching),
   [Tomogram masks](#tomogram-masks-for-pytom), [AreTomo3](#aretomo3-tilt-series-alignment-and-reconstruction),
-  [Split off zero-weight particles](#split-off-zero-weight-particles) and
+  [Defocus handedness](#defocus-handedness-rlntomohand-from-ctf-patches), [Split off zero-weight particles](#split-off-zero-weight-particles) and
   [CryoSPARC particles to RELION](#cryosparc-particles-to-relion-pyem-csparc2star).
 - **Queue:** "Submit to queue" uses the queue settings of the loaded RELION module (RELION_QSUB_*).
   On a SLURM cluster the list shows each queued job's state (queued and why, or running where and
@@ -511,8 +511,9 @@ loaded with `module load` first. A new job takes both from the project's last Ar
   (Continue), so after a failure only the rest run.
 - *Alignment thickness of one tilt series*: in the job's **Tomograms** tab, the bar above the tomogram
   shows the alignment thickness (`-AlignZ`, tilt-series pixels; *Measured*: AreTomo3's own) of the
-  tilt series chosen, and the table shows the thickness AreTomo3 measured and the one each tilt series
-  was aligned with. Change it for the tilt series whose alignment is poor and **Save**: it goes into
+  tilt series chosen, and the table shows the thickness AreTomo3 measured, the one each tilt series
+  was aligned with, and the tilt axis angle of its alignment (AreTomo3's refined one, the mean over the
+  tilts in its `.aln`, in degrees). Change it for the tilt series whose alignment is poor and **Save**: it goes into
   the job's *Alignment thickness of some tilt series* (`TS_01=1200 ...`). Continuing the job then
   aligns and reconstructs again only the tilt series whose thickness is not the one they were aligned
   with, while the others keep their alignment and tomogram. The same bar has *Rotate tilt axis 180°*
@@ -538,6 +539,82 @@ AreTomo3's tomograms are AreTomo3's reconstructions, not RELION's. Before you us
 on them for subtomogram averaging in RELION, check that their hand and centre match a RELION
 reconstruction of `aligned_tilt_series.star` (choose the other *Tomogram layout* if the hand is
 inverted).
+
+### Defocus handedness (rlnTomoHand) from CTF patches
+
+RELION 5 gives each particle, in each tilt, the tilt's defocus plus `rlnTomoHand` × pixel size ×
+`rlnTomoDefocusSlope` × its depth, the depth coming from the alignment's geometry. `rlnTomoHand` (+1 or
+−1, one per tilt series) is the *defocus* handedness: whether a point deeper in the tilt series' geometry
+is more or less underfocused.
+
+**Additional external jobs → Defocus handedness (rlnTomoHand) from CTF patches** measures it. Its input is
+an aligned tilt-series set (`aligned_tilt_series.star` of an alignment job, or a `tomograms.star`). For each
+tilted image beyond *Use tilts beyond* (15° by default), it cuts a grid of patches and has CTFFIND fit the
+defocus of each one. *Patches per row* (4 by default) cuts the shorter side of the image; the longer side
+gets as many patches of the same size as fit (a 4096 × 5760 image: 4 × 5 patches of 1024 px). The patches
+tile the image whatever its binning: fewer, larger patches give CTFFIND more signal each, more give more
+points to fit. *Patch size* overrides the size; empty by default. CTFFIND's box is at most the patch size.
+The search is
+centred on the tilt's own defocus when the input has one from CtfFind. The specimen is taken to be a plane
+through the tomogram's centre, so each patch's depth follows from the alignment alone. Per tilt series, the
+patch defocus is fitted as an offset per tilt plus a slope × depth, and outliers are dropped. With *Fit the
+specimen slant* the plane's slant is fitted too (a lamella not levelled in the tomogram). It is kept only
+when it lowers the residual clearly, otherwise the specimen stays flat. The slope divided
+by pixel size × `rlnTomoDefocusSlope` is `rlnTomoHand`. 
+
+A tilt series has a clear estimate only when the sign is clear: |t| of the slope at least 5, its size
+between 0.5 and 2 times the expected one, and at least 12 patches in 4 tilts. Otherwise it is *unclear*.
+
+Only a few tilt series are measured: *Tilt series to fit* of them (5 by default;
+0 for all), spread evenly over the set, or over those named in *Only these tilt series*. Every tilt series
+of the set then gets the hand most of them have with a clear estimate, including the unclear ones and those
+not measured. The log names the tilt series measured.
+
+A majority needs at least two tilt series with a clear estimate of the same sign, and more of that sign than
+of the other. Without one (no clear estimate, a single one, or as many +1 as −1), the job leaves
+`rlnTomoHand` as it was in the input (−1, as RELION's import gives it, where there was none), for every
+tilt series, and warns. If there are tilt series left to measure, the
+warning says to continue the job with a larger *Tilt series to fit* (an odd number avoids a tie). A larger
+number keeps the tilt series a smaller one took, so the continue fits only the new ones. If all of them
+were measured, check their alignments and the CTFFIND settings. Leave out patches with poor CTF fits
+with *Use patches fit to* (15 Å by default). Fits at the edge of the defocus search are left out as
+well.
+
+The job writes:
+
+- the input tilt-series set under its own name (e.g. `aligned_tilt_series.star`), with `rlnTomoHand` set
+  to the majority's hand, or as in the input without one. This is the job's output node, for RELION's
+  Reconstruct tomograms, extraction and refinement. Its per-tilt STAR files are the input's: RELION 5
+  keeps `rlnTomoHand` only in the set's table.
+- the other tilt-series sets in the input's job folder that list the same tilt series, under their own
+  names: for example the `tomograms.star` an AreTomo3 job writes beside its `aligned_tilt_series.star`,
+  so that particles picked in those tomograms get the same hand. They are output nodes too. Tilt series that the input does not list keep their own hand.
+- `defocus_handedness.star`: per tilt series (`data_global`) the estimate, the input's hand, how it
+  compares, the hand written to the output, the slope as a multiple of the expected one, its t, the
+  patches and tilts used, how many tilts agree on the sign, and the specimen slant. Per tilt series
+  (`data_<rlnTomoName>`), each patch: its tilt, centre, depth (Å), defocus, fit resolution, residual and
+  whether it was used.
+- `patches/<rlnTomoName>/`: CTFFIND's results per patch. The patches and CTFFIND's diagnostic images are
+  deleted; the logs of patches CTFFIND failed on are kept.
+
+The job's **Handedness** results tab shows its tilt series in a table: estimate, hand written, slope as a
+multiple of the expected one, t, patches used and fitted. The tab follows the job while it runs: the job
+rewrites `defocus_handedness.star` as CTFFIND finishes each tilt. For the tilt series
+selected, three plots:
+
+- *Defocus with depth*: each patch's defocus minus its tilt's offset against its depth, coloured by tilt
+  angle: green for negative, yellow for positive, paler near zero. Patches left out are grey crosses. The
+  plot also has the fitted slope and the lines RELION's model draws for `rlnTomoHand` +1 (blue) and −1
+  (orange). A clear hand puts the patches along one of those lines.
+- *Slope of each tilt*: each tilt's own slope against its tilt angle. They should sit on the same line,
+  at +1 or −1, on both sides of zero tilt.
+- *All tilt series*: each one's slope with its error, coloured by its estimate. Click a point to select it.
+
+A continue fits only the patches without a result. If the patch or CTFFIND settings changed, it fits all
+of that tilt series again. *Threads* on the Running tab is the number of CTFFIND processes at once (one
+tilted image each). Tilt series from one microscope and one alignment program should all get the same
+hand: the job warns when they do not. Data with a phase plate is not supported: CTFFIND fits no phase
+shift here.
 
 ### MemBrain-seg: membrane segmentation
 

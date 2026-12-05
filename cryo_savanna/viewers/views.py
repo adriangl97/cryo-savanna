@@ -720,6 +720,9 @@ def _build_view(spec: R.ViewSpec, ctx: R.JobContext, cache: ThumbCache | None, r
     if spec.kind == R.MEMBRAIN_SCORES:
         from cryo_savanna.viewers.membrain_view import MembrainScoresView
         return MembrainScoresView(project, a["job"], cache)
+    if spec.kind == R.HAND_PLOTS:
+        from cryo_savanna.viewers.hand_view import HandView
+        return HandView(project, a["job"])
     if spec.kind == R.TOMO_MASKS:
         from cryo_savanna.viewers.tomo_mask_view import TomoMaskView
         return TomoMaskView(project, a["job"], cache)

@@ -49,6 +49,7 @@ PYTOM_THRESHOLDS = "pytom_thresholds"  # pytom extraction: thresholds per tomogr
 SVG_PLOTS = "svg_plots"  # the plots a program wrote as SVG files (pytom)
 TOMO_MASKS = "tomo_masks"  # tomogram masks: drawn interactively on the tomograms
 MEMBRAIN_SCORES = "membrain_scores"  # membrain-seg: score maps over the tomograms, thresholds per tomogram
+HAND_PLOTS = "hand_plots"  # defocus handedness: patch defocus against depth, per tilt series and over all
 FILES = "files"  # every file of the job: STAR tables, images, stacks
 
 
@@ -269,10 +270,17 @@ def _csparc_views(ctx: JobContext, kind: str, add, add_maps) -> None:
     Particles view with the job's outputs, and the Picks view on the RELION micrographs it names."""
 
 
+def _hand_views(ctx: JobContext, kind: str, add, add_maps) -> None:
+    """Defocus handedness (jobdefs/hand_jobs.py): its plots, from the defocus_handedness.star the job rewrites
+    as CTFFIND fits the patches (so they show while it runs); its tilt-series set gets the usual view."""
+    add(HAND_PLOTS, "Handedness", job=ctx.name)
+
+
 # The viewers of the External jobs made from cryo-savanna's own forms, by family (jobdefs/external_jobs.py):
 # (ctx, kind, add, add_maps). A CLI tool has none of its own: its output files get the usual ones.
 EXTERNAL_VIEWS = {"pytom": _pytom_views, "aretomo": _aretomo_views, "tomomask": _tomomask_views,
-                  "split": _split_views, "membrain": _membrain_views, "csparc": _csparc_views}
+                  "split": _split_views, "membrain": _membrain_views, "csparc": _csparc_views,
+                  "hand": _hand_views}
 
 
 def views_for(ctx: JobContext) -> list[ViewSpec]:

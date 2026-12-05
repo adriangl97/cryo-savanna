@@ -4,7 +4,7 @@
 
 Each is a *family*: the CLI tools (jobdefs/cli_tools.py), pytom (pytom_jobs.py), AreTomo3 (aretomo_jobs.py),
 the tomogram masks (tomomask_jobs.py), the split of zero-weight particles (split_jobs.py), MemBrain-seg
-(membrain_jobs.py) and CryoSPARC particles to RELION (csparc_jobs.py). To RELION they are
+(membrain_jobs.py), CryoSPARC particles to RELION (csparc_jobs.py) and the defocus handedness (hand_jobs.py). To RELION they are
 all ``relion.external`` jobs; what tells them apart is the runner their executable names (``python3 .cryo-savanna/<runner>.py <kind>``). The rest of
 cryo-savanna asks here, not each family in turn:
 
@@ -34,6 +34,7 @@ from cryo_savanna.jobdefs import (
     aretomo_jobs,
     cli_tools,
     csparc_jobs,
+    hand_jobs,
     membrain_jobs,
     pytom_jobs,
     split_jobs,
@@ -45,7 +46,7 @@ from cryo_savanna.project.jobstar import JobStar
 
 EXTERNAL = cli_tools.EXTERNAL
 CLI, PYTOM, ARETOMO, TOMOMASK, SPLIT, MEMBRAIN = "cli", "pytom", "aretomo", "tomomask", "split", "membrain"
-CSPARC = "csparc"
+CSPARC, HAND = "csparc", "hand"
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,9 @@ FAMILIES: tuple[Family, ...] = (
            lambda catalog, kind, tomo: catalog.variant(kind)),
     Family(CSPARC, csparc_jobs.csparc_kind, lambda kind: csparc_jobs.TITLES[kind], csparc_jobs.install_runner,
            csparc_jobs.csparc_main_input, lambda defs, env, flags: csparc_jobs.CsparcCatalog(defs, env),
+           lambda catalog, kind, tomo: catalog.variant(kind)),
+    Family(HAND, hand_jobs.hand_kind, lambda kind: hand_jobs.TITLES[kind], hand_jobs.install_runner,
+           hand_jobs.hand_main_input, lambda defs, env, flags: hand_jobs.HandCatalog(defs, env),
            lambda catalog, kind, tomo: catalog.variant(kind)),
 )
 BY_NAME = {f.name: f for f in FAMILIES}
@@ -134,7 +138,7 @@ def program_title(fn_exe: str) -> str:
 class Forms:
     """The forms of every family for one RELION environment: each family's catalog (which builds a form
     on first use), by family name and as ``.cli``, ``.pytom``, ``.aretomo``, ``.tomomask``, ``.split``,
-    ``.membrain``, ``.csparc``."""
+    ``.membrain``, ``.csparc``, ``.hand``."""
 
     def __init__(self, defs: JobDefs, env: RelionEnv, flag_source: FlagSource | None = None):
         self.defs, self.env = defs, env

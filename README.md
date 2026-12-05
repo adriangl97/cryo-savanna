@@ -109,6 +109,9 @@ and can be used interchangeably, even at the same time, on the same project.
   series per GPU, with the alignment written back into RELION's tilt-series STAR files (for
   RELION's Reconstruct tomograms) and the tomograms in a tomograms.star; or reconstruction only,
   with an existing alignment.
+  - Defocus handedness (rlnTomoHand) of aligned tilt series: CTFFIND fits the defocus of patches of the
+  tilted images, and its change with depth in the alignment's geometry (RELION's own model) gives the
+  sign.
   - MemBrain-seg membrane segmentation of RELION 5 tomograms (from its own conda environment), one
   tomogram per GPU, with optional score maps, connected components, uncertainty maps and skeletons, shown
   beside the tomograms while the job runs. The score maps are shown over the tomograms (the voxels above a
@@ -211,7 +214,9 @@ job's Masks tab. Splits of zero-weight particles run through `cryo_savanna/split
 `cryo_savanna/membrain_runner.py` (copied as `.cryo-savanna/membrain_runner.py`), which runs `membrain` from
 the conda environment named in the job: cryo-savanna does not include or import MemBrain-seg. CryoSPARC
 particles to RELION run through `cryo_savanna/csparc_runner.py` (copied as `.cryo-savanna/csparc_runner.py`),
-which runs pyem's `csparc2star.py` from the conda environment named in the job. All of them import the helpers they
+which runs pyem's `csparc2star.py` from the conda environment named in the job. Defocus handedness jobs run
+through `cryo_savanna/hand_runner.py` (copied as `.cryo-savanna/hand_runner.py`), which runs the CTFFIND
+executable named in the job. All of them import the helpers they
 share from `cryo_savanna/runner_common.py`, copied with them as `.cryo-savanna/runner_common.py`.
 
 ### SLURM

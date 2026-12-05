@@ -99,7 +99,7 @@ HINTS: tuple[Hint, ...] = (
        "pyem: its conda environment on the form; RELION's tomography tools: the Python of the RELION module)."),
     _h("cannot_start", r"cannot start \S+: ",
        "The program could not be started: check its path or environment on the form (pytom's, "
-       "membrain-seg's or pyem's conda environment, the AreTomo3 executable)."),
+       "membrain-seg's or pyem's conda environment, the AreTomo3 or CTFFIND executable)."),
     _h("missing_file", r"does not exist|Cannot open (input |output )?file|cannot read file|No such file or directory"
                        r"|Cannot find \S+ file",
        "An input file is missing or cannot be read: check the inputs on the I/O tab (was an earlier job "
