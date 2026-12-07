@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """New, clone, continue and overwrite jobs, and what happens when the job editor submits one: RELION's job
 types, the CLI tools (jobdefs/cli_tools.py) and cryo-savanna's own External jobs (pytom, AreTomo3, tomogram
-masks, zero-weight particle splits, MemBrain-seg, csparc2star: jobdefs/external_jobs.py)."""
+masks, zero-weight particle splits, MemBrain-seg, csparc2star, defocus handedness: jobdefs/external_jobs.py)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,15 @@ from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QApplication, QMessageBox
 
 from cryo_savanna.env.relion_env import RelionEnvError
-from cryo_savanna.jobdefs import aretomo_jobs, csparc_jobs, external_jobs, membrain_jobs, split_jobs, tomomask_jobs
+from cryo_savanna.jobdefs import (
+    aretomo_jobs,
+    csparc_jobs,
+    external_jobs,
+    hand_jobs,
+    membrain_jobs,
+    split_jobs,
+    tomomask_jobs,
+)
 from cryo_savanna.jobdefs.cli_tools import CliVariant
 from cryo_savanna.jobdefs.model import JobVariant
 from cryo_savanna.jobdefs.pytom_jobs import TITLES as PYTOM_TITLES
@@ -102,6 +110,25 @@ class FormActions(_Base):
             values.update(aretomo_jobs.newest_input(pipeline))
         self._edit(variant.program, self.editor.new_job, variant, values,
                    f"{variant.description}. Runs as a RELION External job (AreTomo3 from its executable).")
+
+    def new_hand_job(self, kind: str = hand_jobs.HAND) -> None:
+        """A defocus handedness job: the form, with the modules and CTFFIND of the project's last one and its
+        newest aligned tilt series."""
+        try:
+            variant = self.hand.variant(kind)
+        except RelionEnvError as e:
+            self._env_error("Defocus handedness", e)
+            return
+        values = variant.default_values(self.env)
+        pipeline = self.snapshot.pipeline if self.snapshot is not None else None
+        if self.project_dir is not None:
+            jobs = [n for n, j in self.snapshot.jobs.items() if j.program in hand_jobs.TITLES.values()] \
+                if self.snapshot is not None else None
+            values.update(hand_jobs.last_settings(self.project_dir, pipeline, jobs))
+        if pipeline is not None:
+            values.update(hand_jobs.newest_input(pipeline))
+        self._edit(variant.program, self.editor.new_job, variant, values,
+                   f"{variant.description}. Runs as a RELION External job (CTFFIND from its executable).")
 
     def new_tomomask_job(self, kind: str = tomomask_jobs.MASKS) -> None:
         """A tomogram mask job: the form, with the newest tomogram set."""
@@ -372,6 +399,7 @@ class FormActions(_Base):
 
         def done(result):
             res, rec = result
+            self.created.emit([res.job])  # before it is selected: it is then in the workspace shown
             self.select.emit(res.job)
             verb = "scheduled" if rec is None else "started"
             text = f"{res.job.rstrip('/')} {verb}." + (" " + " ".join(res.warnings) if res.warnings else "")
@@ -434,6 +462,7 @@ class FormActions(_Base):
 
         def done(added):
             if added:
+                self.created.emit(added)
                 self.select.emit(added[0])
             verb = "scheduled" if schedule_only else "started"
             text = f"{len(added)} jobs {verb}: " + ", ".join(j.rstrip("/") for j in added) + "."

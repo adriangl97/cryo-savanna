@@ -83,12 +83,26 @@ FAKE = """
             for i in range(n):
                 fh.write("%4d   %8.2f  %8.2f  %8.2f  %9.4f  %8.4f  %8.4f  %3d\\n"
                          % (i + 1, 20000 + i, 19000 + i, 45, 0, 0.1, 8.5, 1))
-    else:
+    else:  # -Cmd 2 and 4 read the .aln and _CTF.txt beside the stack
         aln = stack[:-4] + ".aln"
         assert os.path.exists(aln)
         open(os.environ["FAKE_LOG"] + "." + name + ".aln", "w").write(open(aln).read())
         if os.path.exists(stack[:-4] + "_CTF.txt"):
             open(os.environ["FAKE_LOG"] + "." + name + ".ctf", "w").write(open(stack[:-4] + "_CTF.txt").read())
+    if cmd == "4":  # the tilt axis turned by 180° (a - 180, into [-180, 180)), the CTF with dfHand 1, in -OutDir
+        turn = 0 if os.environ.get("FAKE_NO_ROTATE") else 180
+        lines, local = [], False
+        for line in open(stack[:-4] + ".aln").read().splitlines():
+            w = line.split()
+            local = local or line.startswith("# Local")
+            if not line.startswith("#") and not local and len(w) >= 10:
+                line = "%5d  %9.4f  " % (int(w[0]), (float(w[1]) - turn + 180) % 360 - 180) + "  ".join(w[2:])
+            lines.append(line)
+        open(os.path.join(out, name + ".aln"), "w").write("\\n".join(lines) + "\\n")
+        if os.path.exists(stack[:-4] + "_CTF.txt"):
+            lines = [x if x.startswith("#") else " ".join(x.split()[:7] + ["1"])
+                     for x in open(stack[:-4] + "_CTF.txt").read().splitlines()]
+            open(os.path.join(out, name + "_CTF.txt"), "w").write("\\n".join(lines) + "\\n")
     vols = ["_Vol"] if volz else []  # -VolZ 0: no reconstruction
     if arg("-SplitSum") == "1":
         assert os.path.exists(stack[:-4] + "_EVN.mrc") and os.path.exists(stack[:-4] + "_ODD.mrc")
@@ -449,7 +463,7 @@ def test_continue_aligns_again_only_tilt_series_with_another_thickness(project, 
     assert A.COL_ALIGN_Z in cols and [x[A.COL_ALIGN_Z] for x in s] == ["0"] * 3  # measured
     st = J.read_align_z(project, job)
     assert st.job_z == 0 and st.used == {"TS_01": 0, "TS_03": 0, "TS_43": 0} and st.to_align(NAMES) == []
-    assert st.measured["TS_01"] == pytest.approx(1620)
+    assert st.measured["TS_01"] == pytest.approx(1620) and st.axis["TS_01"] == pytest.approx(85.3)
 
     # another thickness for one tilt series, as the Tomograms view saves it: only that one again
     J.save_align_z(project, job, {"TS_03": 1200, "TS_01": 0})  # 0: the job's, left out
@@ -486,6 +500,180 @@ def test_continue_aligns_again_only_tilt_series_with_another_thickness(project, 
         A.per_series({"tomo_align_z": "TS_01=x"}, "tomo_align_z")
     assert A.align_z({"align_z": "800", "tomo_align_z": "TS_01=0"}, "TS_01") == 0
     assert A.align_z({"align_z": "800", "tomo_align_z": "TS_01=0"}, "TS_03") == 800
+
+
+def _zrot(project, job, name="TS_01"):
+    rows, _ = table(project / job / f"tilt_series/{name}.star", name)
+    return float(rows[1]["rlnTomoZRot"])
+
+
+def test_rotate_the_tilt_axis_when_aligning(project, fake_aretomo):
+    """-Cmd 1 without a tomogram (-VolZ 0), then -Cmd 4 on AreTomo3's alignment: the axis turned by 180° in the
+    STAR files, the CTF with dfHand 1, the tomogram reconstructed once; rlnTomoHand flipped when asked."""
+    job = "External/job015/"
+    vals = values(rotate_axis="Yes", flip_hand="Yes", tomo_names="TS_01 TS_03", gpu_ids="0", at_patch="2 2",
+                  tilt_cor="Measure, also level the tomogram (1)")
+    res = run_runner(project, job, vals)
+    assert res.returncode == 0, res.stderr + res.stdout
+    d = project / job
+    runs = calls(fake_aretomo)
+    assert [(flag(c, "-InPrefix").split("/")[-1], flag(c, "-Cmd")) for c in runs] == \
+        [("TS_01.mrc", "1"), ("TS_01.mrc", "4"), ("TS_03.mrc", "1"), ("TS_03.mrc", "4")]
+    one, four = runs[0], runs[1]
+    assert flag(one, "-VolZ") == "0" and "-CorrCTF" not in one and flag(one, "-AtPatch", 2) == ["2", "2"]
+    assert flag(four, "-VolZ") == "-1" and flag(four, "-CorrCTF") == "1" and flag(four, "-TiltCor") == "1"
+    assert not {"-AtPatch", "-TiltAxis", "-AlignZ", "-DarkTol"} & set(four)
+    # -Cmd 4 read AreTomo3's own alignment (kept as _Cmd1.aln), with its local alignment and dark tilt
+    given = A.read_aln(str(fake_aretomo) + ".TS_01.aln")
+    assert given["rows"][0]["rot"] == pytest.approx(85.3) and given["patches"] == 4 and len(given["dark"]) == 1
+    assert (d / "inputs/TS_01/TS_01_Cmd1.aln").is_file() and (d / "inputs/TS_01/TS_01_Cmd1_CTF.txt").is_file()
+    assert not (d / "inputs/TS_01/TS_01.aln").exists() and not (d / "inputs/TS_01/TS_01_CTF.txt").exists()
+    assert A.read_aln(str(d / "aretomo/TS_01/TS_01.aln"))["rows"][0]["rot"] == pytest.approx(85.3 - 180)
+    assert all(f[-1] == "1" for f in (line.split() for line in (d / "aretomo/TS_01/TS_01_CTF.txt").read_text()
+                                      .splitlines() if not line.startswith("#")))
+    # RELION's files: the rotated axis, the dark tilt still out, the hand flipped
+    assert _zrot(project, job) == pytest.approx(85.3 - 180)
+    rows, _ = table(d / "tilt_series/TS_01.star", "TS_01")
+    assert len(rows) == 40
+    for f in (A.ALIGNED, A.TOMOGRAMS):
+        g, _ = table(d / f, "global")
+        assert [x["rlnTomoName"] for x in g] == ["TS_01", "TS_03"] and {float(x["rlnTomoHand"]) for x in g} == {1.0}
+    s, cols = table(d / A.SUMMARY, "global")
+    assert [x[A.COL_ROTATED] for x in s] == ["1", "1"] and float(s[0][A.COL_AXIS]) == pytest.approx(85.3 - 180)
+    assert [x[A.COL_ALIGN_Z] for x in s] == ["0", "0"]
+    assert "tilt axis rotated by 180°" in res.stdout
+    # continued: nothing to do
+    fake_aretomo.unlink()
+    assert run_runner(project, job, vals).returncode == 0 and not fake_aretomo.exists()
+    # the hand stays without "Also flip rlnTomoHand?"
+    res = run_runner(project, "External/job016/", dict(vals, flip_hand="No", tomo_names="TS_43"))
+    assert res.returncode == 0, res.stderr
+    g, _ = table(project / "External/job016" / A.TOMOGRAMS, "global")
+    assert float(g[0]["rlnTomoHand"]) == -1
+
+
+def test_continue_rotates_only_the_tilt_series_that_changed(project, fake_aretomo):
+    """A job done, then one tilt series to rotate: a continue runs only -Cmd 4 on it (no alignment); turned
+    back the same way; a job of an older cryo-savanna (no _Cmd1.aln) counts as not rotated."""
+    from cryo_savanna.jobdefs import aretomo_jobs as J
+    job = "External/job015/"
+    vals = values(tomo_names="TS_01 TS_03 TS_43", gpu_ids="0")
+    js = CATALOG.variant("align").make_jobstar(vals, False, job, None)
+    (project / job).mkdir(parents=True)
+    js.write(project / job / "job.star")
+    assert run_runner(project, job, vals).returncode == 0
+    d = project / job
+    for n in ("TS_01", "TS_03", "TS_43"):  # as an older cryo-savanna left it
+        (d / f"inputs/{n}/{n}_Cmd1.aln").unlink()
+        (d / f"inputs/{n}/{n}_Cmd1_CTF.txt").unlink()
+    s, _ = table(d / A.SUMMARY, "global")
+    assert [x[A.COL_ROTATED] for x in s] == ["0"] * 3
+    st = J.read_align_z(project, job)
+    assert st.rot_used == {"TS_01": False, "TS_03": False, "TS_43": False} and st.to_rotate(NAMES) == []
+
+    # TS_03 rotated, as the Tomograms view saves it
+    J.save_align_z(project, job, {}, {"TS_03": True, "TS_01": False})  # False: the job's, left out
+    own = decode(JobStar.read(project / job / "job.star").options["other_args"])[0]
+    assert own["tomo_rotate_axis"] == "TS_03=1"
+    assert J.read_align_z(project, job).to_rotate(NAMES) == ["TS_03"]
+    tomo_before = (d / "aretomo/TS_01/TS_01_Vol.mrc").stat().st_mtime_ns
+    fake_aretomo.unlink()
+    res = run_runner(project, job, own)
+    assert res.returncode == 0, res.stderr + res.stdout
+    c = calls(fake_aretomo)
+    assert [(flag(x, "-InPrefix"), flag(x, "-Cmd")) for x in c] == [(job + "inputs/TS_03/TS_03.mrc", "4")]
+    assert "TS_03: tilt axis as aligned, wanted rotated: rotating it (-Cmd 4)" in res.stdout
+    assert A.read_aln(str(fake_aretomo) + ".TS_03.aln")["rows"][0]["rot"] == pytest.approx(85.3)
+    assert _zrot(project, job, "TS_03") == pytest.approx(85.3 - 180) and _zrot(project, job) == pytest.approx(85.3)
+    assert (d / "aretomo/TS_01/TS_01_Vol.mrc").stat().st_mtime_ns == tomo_before
+    s, _ = table(d / A.SUMMARY, "global")
+    assert {x["rlnTomoName"]: x[A.COL_ROTATED] for x in s} == {"TS_01": "0", "TS_03": "1", "TS_43": "0"}
+    assert {x["rlnTomoName"]: x[A.COL_ALIGN_Z] for x in s} == {"TS_01": "0", "TS_03": "0", "TS_43": "0"}
+    t, _ = table(d / A.TOMOGRAMS, "global")
+    assert [x["rlnTomoName"] for x in t] == ["TS_01", "TS_03", "TS_43"]
+    assert J.read_align_z(project, job).to_rotate(NAMES) == []
+    fake_aretomo.unlink()
+    assert run_runner(project, job, own).returncode == 0 and not fake_aretomo.exists()
+
+    # turned back: -Cmd 4 on the rotated alignment
+    res = run_runner(project, job, dict(own, tomo_rotate_axis=""))
+    assert res.returncode == 0, res.stderr + res.stdout
+    c = calls(fake_aretomo)
+    assert [(flag(x, "-InPrefix"), flag(x, "-Cmd")) for x in c] == [(job + "inputs/TS_03/TS_03.mrc", "4")]
+    assert "turning the tilt axis back" in res.stdout
+    assert _zrot(project, job, "TS_03") == pytest.approx(85.3)
+    s, _ = table(d / A.SUMMARY, "global")
+    assert [x[A.COL_ROTATED] for x in s] == ["0"] * 3
+
+    # another thickness and the rotation together: aligned (without a tomogram) and rotated
+    fake_aretomo.unlink()
+    res = run_runner(project, job, dict(own, tomo_align_z="TS_43=1100", tomo_rotate_axis="TS_43=1"))
+    assert res.returncode == 0, res.stderr + res.stdout
+    c = calls(fake_aretomo)
+    assert [flag(x, "-Cmd") for x in c] == ["1", "4"] and flag(c[0], "-AlignZ") == "1100" and flag(c[0], "-VolZ") == "0"
+    assert _zrot(project, job, "TS_43") == pytest.approx(85.3 - 180)
+
+
+def test_rotate_the_tilt_axis_of_the_input(project, fake_aretomo):
+    """'Use the alignment of the input' on an earlier AreTomo3 job: -Cmd 4 instead of -Cmd 2, keeping its local
+    alignment; aligned_tilt_series.star with the rotated axis."""
+    first = "External/job015/"
+    assert run_runner(project, first, values(at_patch="2 2", tomo_names="TS_01 TS_03", gpu_ids="0")).returncode == 0
+    job = "External/job016/"
+    vals = values(in_tiltseries=first + A.ALIGNED, alignment=A.ALIGN_INPUT, gpu_ids="0",
+                  tomo_rotate_axis="TS_01=1")
+    fake_aretomo.unlink()
+    res = run_runner(project, job, vals)
+    assert res.returncode == 0, res.stderr + res.stdout
+    c = calls(fake_aretomo)
+    assert [(flag(x, "-InPrefix").split("/")[-1], flag(x, "-Cmd")) for x in c] == [("TS_01.mrc", "4"), ("TS_03.mrc", "2")]
+    assert "-TiltCor" not in c[0]
+    given = A.read_aln(str(fake_aretomo) + ".TS_01.aln")
+    assert given["patches"] == 4 and given["rows"][0]["rot"] == pytest.approx(85.3)
+    d = project / job
+    assert _zrot(project, job) == pytest.approx(85.3 - 180) and _zrot(project, job, "TS_03") == pytest.approx(85.3)
+    g, _ = table(d / A.ALIGNED, "global")
+    assert [x["rlnTomoName"] for x in g] == ["TS_01", "TS_03"] and g[0][A.COL_ALN] == job + "aretomo/TS_01/TS_01.aln"
+    assert g[1][A.COL_ALN] == job + "inputs/TS_03/TS_03.aln"
+    assert A.NODE_ALIGNED in (d / P.OUTPUT_NODES).read_text()
+    s, _ = table(d / A.SUMMARY, "global")
+    assert [x[A.COL_ROTATED] for x in s] == ["1", "0"]
+    # continued: nothing; then TS_01 back: reconstructed again with -Cmd 2
+    fake_aretomo.unlink()
+    assert run_runner(project, job, vals).returncode == 0 and not fake_aretomo.exists()
+    res = run_runner(project, job, dict(vals, tomo_rotate_axis=""))
+    assert res.returncode == 0, res.stderr
+    assert [flag(x, "-Cmd") for x in calls(fake_aretomo)] == ["2"]
+    assert not (d / "aretomo/TS_01/TS_01.aln").exists() and _zrot(project, job) == pytest.approx(85.3)
+    assert (d / A.ALIGNED).is_file()  # kept up to date
+
+
+def test_continue_after_a_failed_rotation_only_rotates(project, fake_aretomo):
+    job = "External/job015/"
+    vals = values(rotate_axis="Yes", tomo_names="TS_01", gpu_ids="0")
+    res = run_runner(project, job, vals, env={"FAKE_NO_ROTATE": "1"})
+    assert res.returncode == 1 and "did not rotate" in res.stderr
+    s, _ = table(project / job / A.SUMMARY, "global")
+    assert s[0][A.COL_STATUS] == "failed" and s[0][A.COL_ALIGN_Z] == "0"
+    fake_aretomo.unlink()
+    res = run_runner(project, job, vals)
+    assert res.returncode == 0, res.stderr + res.stdout
+    assert [flag(x, "-Cmd") for x in calls(fake_aretomo)] == ["4"]
+    assert _zrot(project, job) == pytest.approx(85.3 - 180)
+
+
+def test_rotation_errors(project, fake_aretomo):
+    res = run_runner(project, "External/job015/", values(rotate_axis="Yes", do_recon="No"))
+    assert res.returncode == 1 and "Reconstruct tomograms?" in res.stderr
+    res = run_runner(project, "External/job015/", values(tomo_rotate_axis="TS_01=2"))
+    assert res.returncode == 1 and "TS_01=2" in res.stderr
+    # an AreTomo3 without -Cmd 4 (older than 2.0.6) leaves the axis as it was
+    res = run_runner(project, "External/job016/", values(rotate_axis="Yes", tomo_names="TS_01", gpu_ids="0"),
+                     env={"FAKE_NO_ROTATE": "1"})
+    assert res.returncode == 1 and "did not rotate the tilt axis" in res.stderr and "2.0.10" in res.stderr
+    assert A.rotate_axis({"rotate_axis": "Yes", "tomo_rotate_axis": "TS_01=0"}, "TS_01") is False
+    assert A.rotate_axis({"rotate_axis": "Yes", "tomo_rotate_axis": "TS_01=0"}, "TS_03") is True
+    assert A.rotate_axis({}, "TS_03") is False
 
 
 def test_missing_executable(project, fake_aretomo):
@@ -548,6 +736,8 @@ def test_tomograms_view_sets_the_alignment_thickness(qtbot, done_job):
     model = v.viewer.model
     col = {title: i + 1 for i, (_, title) in enumerate(model.columns)}  # column 0: row numbers
     assert model.index(0, col["Measured thickness (px)"]).data() == "300"
+    assert model.index(0, col["Tilt axis (°)"]).data() == "85.3"
+    assert col["Alignment thickness (px)"] < col["Tilt axis (°)"] < col["Tilt axis rotated"]
     # aligned with "measured" (0), the job now says 900: both would be aligned again
     assert model.index(0, col["Alignment thickness (px)"]).data() == "measured → 900"
     assert v.spin.value() == 900 and not v.save_btn.isEnabled()
@@ -567,13 +757,30 @@ def test_tomograms_view_sets_the_alignment_thickness(qtbot, done_job):
     v.refresh()  # not saved: not read again
     assert J.read_align_z(project, job).per_series == {"TS_01": 0}
 
-    # a reconstruction-only job has no thickness to change
+    # the rotation of the tilt axis of one tilt series
+    assert model.index(0, col["Tilt axis rotated"]).data() == "no" and v.rot.isEnabled() and not v.rot.isChecked()
+    v.viewer.select(0)
+    v.rot.setChecked(True)
+    assert v.settings.rot_per_series == {"TS_01": True} and v.settings.to_rotate(["TS_01", "TS_03"]) == ["TS_01"]
+    assert model.index(0, col["Tilt axis rotated"]).data() == "no → yes" and "rotates: TS_01" in v.note.text()
+    assert v.save()
+    own = decode(JobStar.read(project / job / "job.star").options["other_args"])[0]
+    assert own["tomo_rotate_axis"] == "TS_01=1" and own["tomo_align_z"] == "TS_01=0"
+    assert "rotate the tilt axis" in v.note.text() and "TS_01" in v.note.text()
+    assert J.read_align_z(project, job).rot_per_series == {"TS_01": True}
+
+    # a reconstruction-only job has no thickness to change, but can rotate
     rec_vals = values(tomo_names="TS_01 TS_03", alignment=A.ALIGN_INPUT)
     CATALOG.variant("align").make_jobstar(rec_vals, False, job, None).write(project / job / "job.star")
     v.dirty = False
     v.refresh()
     assert v.tasks.wait()
-    assert not v.spin.isEnabled() and "alignment of its input" in v.note.text()
+    assert not v.spin.isEnabled() and "alignment of its input" in v.note.text() and v.rot.isEnabled()
+    # without reconstruction, nothing to rotate
+    CATALOG.variant("align").make_jobstar(values(do_recon="No"), False, job, None).write(project / job / "job.star")
+    v.refresh()
+    assert v.tasks.wait()
+    assert not v.rot.isEnabled() and v.spin.isEnabled()
 
 
 def test_last_settings(done_job):

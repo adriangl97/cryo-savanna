@@ -41,22 +41,44 @@ sent, so a slow connection stays usable.
 
 ## The window
 
-- **List / Tree** (the switch at the end of the filter row, or Ctrl+1, Ctrl+2). In the list each job sits under the job its main input
+- **List / Tree** (the switch at the right of the toolbar, or Ctrl+1, Ctrl+2). In the list each job sits under the job its main input
   came from: its tomography optimisation set, else its particle set, else the first input of its job
   window (for PostProcess, the half map rather than the mask). To place a job under another of its
   inputs, click "make main input" next to that input in the Overview; "use the default" undoes it.
   The choice is saved in the project (`.cryo-savanna/main_inputs.json`; with `--readonly`, for the
   session only). The tree draws the same links as a graph; references and masks are dashed, for the selected job or for all
-  with "All links". With the Tree shown, the filter row has Fit (Ctrl+0), zoom out and in (or the mouse wheel)
-  and "All links". The filter (Ctrl+F) finds jobs by name, alias, type, the program of External
-  jobs, and SLURM state or node; the status menu and "Hide failed/aborted" narrow it further.
+  with "All links". With the Tree shown, the toolbar has, after the switch, Fit (Ctrl+0), zoom out and in (or
+  the mouse wheel), "All links" and Edit; in a narrow window what does not fit goes in the toolbar's » menu.
+  The filter (Ctrl+F) finds jobs by name, alias, type, the program of External jobs, and SLURM state or node;
+  the status menu and the ⊘ toggle (hide failed and aborted jobs) narrow it further.
   **Job → Star** (Ctrl+B, or right-click) marks a job with ★ in the list and on its card in the tree;
-  "★ Starred" shows only the starred jobs and the jobs they come from. Stars are saved in the project
+  the ★ toggle in the filter row shows only the starred jobs and the jobs they come from. Stars are saved in the project
   (`.cryo-savanna/stars.json`, for everyone who opens it; with `--readonly`, for the session only).
-- **Right, top: the selected job.** Overview (status, results, inputs and outputs with links to the
-  jobs that made or used them, SLURM history), Options (the job's settings, changed ones in bold),
-  then its results (below). ⧉ or Ctrl+Shift+P opens a result in its own window.
-- **Right, bottom: logs.** run.out, run.err, note.txt, following the running job.
+- **Workspaces** group jobs, to work on one part of a project at a time. The drop-down at the start of the filter row picks the one shown: its jobs, with the jobs
+  they come from greyed in the list and faded in the tree, which is centred on them. "All jobs" shows
+  every job. A job can be in any number of workspaces. **Job → Workspaces** (or right-click) puts the
+  selected job in a workspace or takes it out; "Add with downstream jobs" puts it in with every job that
+  uses its outputs, directly or not.
+  The **Workspace** menu (and the drop-down) makes, renames and deletes them; deleting one leaves its
+  jobs in the project. Workspaces are saved in the project (`.cryo-savanna/workspaces.json`, for
+  everyone who opens it; with `--readonly`, for the session only).
+- **Arranging the tree by hand:** **Edit** at the end of the toolbar (or View → Tree layout) lets you
+  drag cards; a bar above the tree has the tools and a reminder of what the mouse does. The selected cards move together, snapping to the edges and middles of the
+  cards in view, with dashed guides (hold Alt to place freely). Drag on empty space to select the
+  cards in a box, Ctrl/Shift+click to add or take one, and pan with the middle button or Space+drag.
+  While editing, **Undo**/**Redo** (Ctrl+Z, Ctrl+Shift+Z, with the tree focused) step through the
+  changes; **Reset selected** puts the selected cards back as the automatic layout has them, below
+  the card of the job they come from wherever it now is; **Reset all…** goes back to the automatic
+  layout. **Done** saves the arrangement for the project (`.cryo-savanna/layout.json`, for everyone who
+  opens it; with `--readonly`, for the session only); **Cancel** discards the changes; turning Edit off
+  asks which. One arrangement serves every workspace.
+- **A job's window: double-click the job** in the list or the tree (or select it and press Ctrl+Return). At the top: Overview (status, results, inputs and outputs with
+  links to the jobs that made or used them, SLURM history; a link opens that job's window), Options (the
+  job's settings, changed ones in bold), then its results (below). ⧉ or Ctrl+Shift+P opens a result in a
+  window of its own. At the bottom: its logs, run.out, run.err, note.txt, following the running job. The
+  windows close when another project is opened.
+  To have them on the right of the main window instead, following the selected job, as before: Preferences →
+  Job overview and results.
 - **Status bar:** job counts, when the project was last read, SLURM queue counts.
 
 The window follows the project: jobs started from RELION's GUI or a script show up within the
@@ -68,9 +90,15 @@ polling interval (Preferences, or `--poll`), and views of running jobs read new 
   (see Additional external jobs below) and RELION's command-line tools (see CLI tools below). Type in its search
   field to narrow the list (command-line tools too); Enter starts the first match. "Recent" at the top lists
   the job types started last (kept for every project). The job
-  editor (Ctrl+E) opens in its own window (or docked in the main window: Preferences → Job editor;
-  an open editor moves at once), and closes once the job it runs has started. It has RELION's tabs and options, with its help below; changed options are marked,
+  editor (Ctrl+E) opens docked on the right of the main window (or in its own window: Preferences → Job
+  editor; an open editor moves at once), only while a job is made, cloned, continued or overwritten: it
+  closes once the job it runs has started, and Close, Esc or the dock's ✕ hide it (Ctrl+E shows it again,
+  as it was filled in). The dock can be dragged to another side or floated. It has RELION's tabs and options, with its help below; changed options are marked,
   "Defaults" resets them. New jobs start from the settings last used in this project, like RELION.
+- **Drag a job onto an input field** of the job editor, from the list or the tree, to fill it with that job's
+  output. While you drag, the fields the job has an output for are tinted. The field takes the output of
+  its type (an input node), the output file its pattern takes (a file), or the job's directory (a folder);
+  when several fit (the four maps of a 3D classification), a menu lets you choose one.
 - While the job editor is open, the jobs its inputs come from are marked: a tinted row in bold in the
   List, a magenta frame in the Tree with a badge naming the field ("⇢ Reference map"). An input counts
   when its field is in use (not greyed out) and names an output of a job, or a file in a job's directory
@@ -134,7 +162,7 @@ polling interval (Preferences, or `--poll`), and views of running jobs read new 
 - **Additional external jobs** (New job → Other programs, and the menu bar): programs that are not RELION's, run as External
   jobs and in the pipeline like any job. See [pytom template matching](#pytom-template-matching),
   [Tomogram masks](#tomogram-masks-for-pytom), [AreTomo3](#aretomo3-tilt-series-alignment-and-reconstruction),
-  [Split off zero-weight particles](#split-off-zero-weight-particles) and
+  [Defocus handedness](#defocus-handedness-rlntomohand-from-ctf-patches), [Split off zero-weight particles](#split-off-zero-weight-particles) and
   [CryoSPARC particles to RELION](#cryosparc-particles-to-relion-pyem-csparc2star).
 - **Queue:** "Submit to queue" uses the queue settings of the loaded RELION module (RELION_QSUB_*).
   On a SLURM cluster the list shows each queued job's state (queued and why, or running where and
@@ -467,6 +495,21 @@ loaded with `module load` first. A new job takes both from the project's last Ar
   SART or WBP, CTF correction (local, phase flip, none, or CTF multiplication for template
   matching), tilt range, layout of the tomogram (`-FlipVol 1` or `2`), contrast, more AreTomo3
   arguments.
+- *Rotate the tilt axis by 180°* (on the *Reconstruction* tab), for tilt series whose tomograms or
+  subtomogram averages have the wrong hand: AreTomo3 `-Cmd 4` (AreTomo3 2.0.10 or later) turns the
+  tilt axis of the alignment by 180° and reconstructs again. Everything follows: `rlnTomoZRot` in
+  `aligned_tilt_series.star` and the per-tilt STAR files, AreTomo3's `.aln` and `_CTF.txt` (defocus
+  handedness 1), and the tomograms (halves, further binnings, `-OutImod` files). The CTF is not estimated
+  again. It is set for the whole job, or per tilt series in *Rotate the tilt axis of some tilt series*
+  (`TS_01=1 TS_07=1`; `=0` leaves one out when the job rotates all) or in the Tomograms tab. When AreTomo3
+  aligns, it aligns without a tomogram first (`-Cmd 1 -VolZ 0`), then rotates. AreTomo3's own
+  alignment is kept as `inputs/<name>/<name>_Cmd1.aln`. To correct a job already done, set the
+  rotation and **Continue** it: only the tilt series whose rotation changed run `-Cmd 4` and are
+  reconstructed again, without aligning them again. Unsetting it turns them back the same way. Or
+  make a new job with **Use the alignment of the input** on the earlier job's
+  `aligned_tilt_series.star`: it runs `-Cmd 4` instead of `-Cmd 2` (with the earlier job's local
+  alignment), and also writes `aligned_tilt_series.star`. *Also flip rlnTomoHand?* (default No)
+  multiplies RELION's defocus handedness by -1 for the rotated tilt series.
 - For tomograms to pick particles in (template matching with pytom), keep the defaults
   `-FlipVol 1` and `-TiltCor 0`: these tomograms are oriented as RELION's reconstructions of the
   aligned tilt series. `-FlipVol 2` flips them in z relative to RELION's, and `-TiltCor 1` levels them,
@@ -477,11 +520,14 @@ loaded with `module load` first. A new job takes both from the project's last Ar
   (Continue), so after a failure only the rest run.
 - *Alignment thickness of one tilt series*: in the job's **Tomograms** tab, the bar above the tomogram
   shows the alignment thickness (`-AlignZ`, tilt-series pixels; *Measured*: AreTomo3's own) of the
-  tilt series chosen, and the table shows the thickness AreTomo3 measured and the one each tilt series
-  was aligned with. Change it for the tilt series whose alignment is poor and **Save**: it goes into
+  tilt series chosen, and the table shows the thickness AreTomo3 measured, the one each tilt series
+  was aligned with, and the tilt axis angle of its alignment (AreTomo3's refined one, the mean over the
+  tilts in its `.aln`, in degrees). Change it for the tilt series whose alignment is poor and **Save**: it goes into
   the job's *Alignment thickness of some tilt series* (`TS_01=1200 ...`). Continuing the job then
   aligns and reconstructs again only the tilt series whose thickness is not the one they were aligned
-  with, while the others keep their alignment and tomogram.
+  with, while the others keep their alignment and tomogram. The same bar has *Rotate tilt axis 180°*
+  for the tilt series chosen (saved into *Rotate the tilt axis of some tilt series*), and the table
+  shows each tilt series' rotation (`no → yes` until the job is continued).
 
 The job writes, as tilt series finish (so that its tabs show them while it runs):
 
@@ -494,13 +540,90 @@ The job writes, as tilt series finish (so that its tabs show them while it runs)
   `rlnTomoReconstructedTomogramHalf1/2`), their size and binning, for the Tomograms tab, template
   matching and denoising.
 - `aretomo3.star`: one row per tilt series, with status, run time, tilt axis, sample thickness, tilt
-  offsets, dark tilts, CTF resolution and the alignment thickness it was aligned with. AreTomo3's own output (`.aln`, `_CTF.txt`, logs) is in
+  offsets, dark tilts, CTF resolution, the alignment thickness it was aligned with and whether its tilt
+  axis is rotated by 180°. AreTomo3's own output (`.aln`, `_CTF.txt`, logs) is in
   `aretomo/<name>/`; each tilt series' log is in `logs/`.
 
 AreTomo3's tomograms are AreTomo3's reconstructions, not RELION's. Before you use particles picked
 on them for subtomogram averaging in RELION, check that their hand and centre match a RELION
 reconstruction of `aligned_tilt_series.star` (choose the other *Tomogram layout* if the hand is
 inverted).
+
+### Defocus handedness (rlnTomoHand) from CTF patches
+
+RELION 5 gives each particle, in each tilt, the tilt's defocus plus `rlnTomoHand` × pixel size ×
+`rlnTomoDefocusSlope` × its depth, the depth coming from the alignment's geometry. `rlnTomoHand` (+1 or
+−1, one per tilt series) is the *defocus* handedness: whether a point deeper in the tilt series' geometry
+is more or less underfocused.
+
+**Additional external jobs → Defocus handedness (rlnTomoHand) from CTF patches** measures it. Its input is
+an aligned tilt-series set (`aligned_tilt_series.star` of an alignment job, or a `tomograms.star`). For each
+tilted image beyond *Use tilts beyond* (15° by default), it cuts a grid of patches and has CTFFIND fit the
+defocus of each one. *Patches per row* (4 by default) cuts the shorter side of the image; the longer side
+gets as many patches of the same size as fit (a 4096 × 5760 image: 4 × 5 patches of 1024 px). The patches
+tile the image whatever its binning: fewer, larger patches give CTFFIND more signal each, more give more
+points to fit. *Patch size* overrides the size; empty by default. CTFFIND's box is at most the patch size.
+The search is
+centred on the tilt's own defocus when the input has one from CtfFind. The specimen is taken to be a plane
+through the tomogram's centre, so each patch's depth follows from the alignment alone. Per tilt series, the
+patch defocus is fitted as an offset per tilt plus a slope × depth, and outliers are dropped. With *Fit the
+specimen slant* the plane's slant is fitted too (a lamella not levelled in the tomogram). It is kept only
+when it lowers the residual clearly, otherwise the specimen stays flat. The slope divided
+by pixel size × `rlnTomoDefocusSlope` is `rlnTomoHand`. 
+
+A tilt series has a clear estimate only when the sign is clear: |t| of the slope at least 5, its size
+between 0.5 and 2 times the expected one, and at least 12 patches in 4 tilts. Otherwise it is *unclear*.
+
+Only a few tilt series are measured: *Tilt series to fit* of them (5 by default;
+0 for all), spread evenly over the set, or over those named in *Only these tilt series*. Every tilt series
+of the set then gets the hand most of them have with a clear estimate, including the unclear ones and those
+not measured. The log names the tilt series measured.
+
+A majority needs at least two tilt series with a clear estimate of the same sign, and more of that sign than
+of the other. Without one (no clear estimate, a single one, or as many +1 as −1), the job leaves
+`rlnTomoHand` as it was in the input (−1, as RELION's import gives it, where there was none), for every
+tilt series, and warns. If there are tilt series left to measure, the
+warning says to continue the job with a larger *Tilt series to fit* (an odd number avoids a tie). A larger
+number keeps the tilt series a smaller one took, so the continue fits only the new ones. If all of them
+were measured, check their alignments and the CTFFIND settings. Leave out patches with poor CTF fits
+with *Use patches fit to* (15 Å by default). Fits at the edge of the defocus search are left out as
+well.
+
+The job writes:
+
+- the input tilt-series set under its own name (e.g. `aligned_tilt_series.star`), with `rlnTomoHand` set
+  to the majority's hand, or as in the input without one. This is the job's output node, for RELION's
+  Reconstruct tomograms, extraction and refinement. Its per-tilt STAR files are the input's: RELION 5
+  keeps `rlnTomoHand` only in the set's table.
+- the other tilt-series sets in the input's job folder that list the same tilt series, under their own
+  names: for example the `tomograms.star` an AreTomo3 job writes beside its `aligned_tilt_series.star`,
+  so that particles picked in those tomograms get the same hand. They are output nodes too. Tilt series that the input does not list keep their own hand.
+- `defocus_handedness.star`: per tilt series (`data_global`) the estimate, the input's hand, how it
+  compares, the hand written to the output, the slope as a multiple of the expected one, its t, the
+  patches and tilts used, how many tilts agree on the sign, and the specimen slant. Per tilt series
+  (`data_<rlnTomoName>`), each patch: its tilt, centre, depth (Å), defocus, fit resolution, residual and
+  whether it was used.
+- `patches/<rlnTomoName>/`: CTFFIND's results per patch. The patches and CTFFIND's diagnostic images are
+  deleted; the logs of patches CTFFIND failed on are kept.
+
+The job's **Handedness** results tab shows its tilt series in a table: estimate, hand written, slope as a
+multiple of the expected one, t, patches used and fitted. The tab follows the job while it runs: the job
+rewrites `defocus_handedness.star` as CTFFIND finishes each tilt. For the tilt series
+selected, three plots:
+
+- *Defocus with depth*: each patch's defocus minus its tilt's offset against its depth, coloured by tilt
+  angle: green for negative, yellow for positive, paler near zero. Patches left out are grey crosses. The
+  plot also has the fitted slope and the lines RELION's model draws for `rlnTomoHand` +1 (blue) and −1
+  (orange). A clear hand puts the patches along one of those lines.
+- *Slope of each tilt*: each tilt's own slope against its tilt angle. They should sit on the same line,
+  at +1 or −1, on both sides of zero tilt.
+- *All tilt series*: each one's slope with its error, coloured by its estimate. Click a point to select it.
+
+A continue fits only the patches without a result. If the patch or CTFFIND settings changed, it fits all
+of that tilt series again. *Threads* on the Running tab is the number of CTFFIND processes at once (one
+tilted image each). Tilt series from one microscope and one alignment program should all get the same
+hand: the job warns when they do not. Data with a phase plate is not supported: CTFFIND fits no phase
+shift here.
 
 ### MemBrain-seg: membrane segmentation
 
@@ -632,7 +755,13 @@ it on some desktops.
 
 ### Where the job editor opens
 
-Its own window, the default, or docked in the main window.
+Docked in the main window, the default, or its own window. (Its default was its own window: a value
+saved before is set back to docked once.)
+
+### Job overview and results
+
+A window of its own for each job double-clicked, the default, or docked on the right of the main window
+for the selected job (with its logs below), as before.
 
 ### Polling interval
 

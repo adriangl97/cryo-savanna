@@ -74,6 +74,9 @@ from cryo_savanna.project.lock import PipelineLock
 from cryo_savanna.project.pipeline import Node, Pipeline, Process
 from cryo_savanna.project.star import StarBlock, StarError, read_star, write_star
 from cryo_savanna.relion_consts import (
+    RELION_JOB_EXIT_ABORTED,
+    RELION_JOB_EXIT_FAILURE,
+    RELION_JOB_EXIT_SUCCESS,
     STATUS_ABORTED,
     STATUS_FAILED,
     STATUS_RUNNING,
@@ -85,6 +88,8 @@ from cryo_savanna.relion_consts import (
 NODES_DIR = ".Nodes"
 TRASH_DIR = "Trash"
 PLACEHOLDER_SUFFIX = ".overwriting/"  # placeholder(job): keeps a job's place in the pipeline during an overwrite
+HOLE_SUFFIX = ".deleted/"  # hole(job): keeps a deleted job's place while relion_pipeliners run (see delete)
+_HOLE = re.compile(r"\.deleted\d*/$")
 REFINE_TYPES = {"relion.class2d", "relion.class3d", "relion.refine3d", "relion.initialmodel"}  # markAsFinishedJob
 LABEL_OPTIMISER = "OptimiserData.star.relion"
 LABEL_PARTS = "ParticleGroupMetadata.star.relion"
@@ -101,6 +106,25 @@ class OpsError(RuntimeError):
 def placeholder(job: str) -> str:
     """Name of the process that keeps ``job``'s place in the pipeline while it is overwritten."""
     return job.rstrip("/") + PLACEHOLDER_SUFFIX
+
+
+def hole(job: str, taken) -> str:
+    """Name of the process that keeps the place of ``job``, deleted while relion_pipeliners run (see delete): one
+    not in ``taken`` (the job deleted again, once undeleted, before the first one was dropped)."""
+    base, k = job.rstrip("/") + ".deleted", 1
+    while (base + (str(k) if k > 1 else "") + "/") in taken:
+        k += 1
+    return base + (str(k) if k > 1 else "") + "/"
+
+
+def is_hole(name: str) -> bool:
+    return bool(_HOLE.search(name))
+
+
+def keeps_place(name: str) -> bool:
+    """Whether a process of the pipeline only keeps a place there (a job being overwritten, or deleted while
+    relion_pipeliners ran): not a job, not shown."""
+    return name.endswith(PLACEHOLDER_SUFFIX) or is_hole(name)
 
 
 def decompose(name: str) -> tuple[str, str, str] | None:
@@ -213,23 +237,52 @@ class PipelineOps:
                 for fn_map in self._glob(fn_root + "_class???.mrc"):
                     self._add_output(p, pr, fn_map, LABEL_MAP)
 
-            # getOutputNodesFromStarFile
-            nodes_star = self._path(pr.name + "RELION_OUTPUT_NODES.star")
-            if nodes_star.exists():
-                try:
-                    block = read_star(nodes_star, ["output_nodes"]).get("output_nodes")
-                except (OSError, StarError):
-                    block = None
-                for rec in (block.records() if block is not None else ()):
-                    name = rec.get("rlnPipeLineNodeName", "")
-                    if name and name not in p.nodes:
-                        depth = int(rec.get("rlnPipeLineNodeTypeLabelDepth", "1") or 1)
-                        self._add_output(p, pr, name, rec.get("rlnPipeLineNodeTypeLabel", ""), depth)
+            self._output_nodes_from_star(p, pr)
 
             # drop the expected outputs that were never written (and every edge to them)
             missing = {n for n in pr.outputs if not self._path(n).exists()}
             kept, _ = split_pipeline(p, set(), missing)
             kept.write(self.project_dir, self.pipeline_name, lock)
+
+    def _output_nodes_from_star(self, p: Pipeline, pr: Process) -> None:
+        """getOutputNodesFromStarFile: the outputs a job lists in its RELION_OUTPUT_NODES.star (External jobs)."""
+        nodes_star = self._path(pr.name + "RELION_OUTPUT_NODES.star")
+        if not nodes_star.exists():
+            return
+        try:
+            block = read_star(nodes_star, ["output_nodes"]).get("output_nodes")
+        except (OSError, StarError):
+            block = None
+        for rec in (block.records() if block is not None else ()):
+            name = rec.get("rlnPipeLineNodeName", "")
+            if name and name not in p.nodes:
+                depth = int(rec.get("rlnPipeLineNodeTypeLabelDepth", "1") or 1)
+                self._add_output(p, pr, name, rec.get("rlnPipeLineNodeTypeLabel", ""), depth)
+
+    def complete(self, job: str) -> str | None:
+        """checkProcessCompletion for one job: a job the pipeline has as Running that wrote an exit file gets the
+        status it says, and when it succeeded, the outputs of its RELION_OUTPUT_NODES.star (and its .Nodes files
+        touched). For a job whose relion_pipeliner was ended before it did so (Pipeliner.end_hung). Returns the
+        new status, None when nothing changed."""
+        with self._lock("checkProcessCompletion") as lock:
+            p = self._read()
+            pr = p.processes.get(job)
+            if pr is None or pr.status != STATUS_RUNNING:
+                return None
+            d = self._path(job)
+            ends = ((RELION_JOB_EXIT_SUCCESS, STATUS_SUCCEEDED), (RELION_JOB_EXIT_FAILURE, STATUS_FAILED),
+                    (RELION_JOB_EXIT_ABORTED, STATUS_ABORTED))
+            status = next((st for marker, st in ends if (d / marker).exists()), None)
+            if status is None:
+                return None
+            pr.status = status
+            if status == STATUS_SUCCEEDED:
+                self._output_nodes_from_star(p, pr)
+                for n in pr.outputs:
+                    if n in p.nodes:
+                        self._touch_node_file(p, p.nodes[n], False)
+            p.write(self.project_dir, self.pipeline_name, lock)
+            return status
 
     def add_outputs(self, job: str, outputs: list[tuple[str, str]]) -> list[str]:
         """Add files a job wrote after it ended to its outputs ((file, node type label) each), as RELION adds
@@ -298,7 +351,8 @@ class PipelineOps:
         order = [n for n in p.processes if n in chosen]
         return order, nodes  # every downstream job (RELION's loop can stop early; see the module docstring)
 
-    def delete(self, job: str, recursive: bool = False, keep_place: bool = False) -> list[str]:
+    def delete(self, job: str, recursive: bool = False, keep_place: bool = False,
+               hold_places: bool | None = None) -> list[str]:
         """deleteNodesAndProcesses: move the job(s) to Trash/. Returns the deleted job names.
 
         Unlike RELION, the earlier copies in Trash/ are cleared before the pipeline is written, and a
@@ -312,9 +366,16 @@ class PipelineOps:
         runScheduledJobs index processList, and re-read the file only now and then): a job that moved can
         be taken for another, and the wrong job is marked as finished, or a finished one never is.
         ``take_place`` then puts the new job there.
+
+        ``hold_places`` (None: when a relion_pipeliner runs jobs in the project, processes.pipeliners_in): each
+        deleted process is replaced by a ``hole``, for the same reason: a job deleted above the one a pipeliner
+        waits for would move that one up, and the pipeliner, looking at its old place, would wait for ever (and
+        keep the GPUs and threads of its run). Without it, the holes left by earlier deletions are dropped.
         """
         if keep_place and recursive:
             raise ValueError("keep_place is for one job")
+        if hold_places is None and not keep_place:
+            hold_places = self.pipeliners_running()
         with self._lock("deleteNodesAndProcesses") as lock:
             p = self._read()
             procs, nodes = self.delete_plan(job, recursive, p)
@@ -328,6 +389,18 @@ class PipelineOps:
                     (held if n == job else n): (Process(held, "None", old.type_label, old.status) if n == job
                                                 else kept.processes[n])
                     for n in p.processes if n == job or n in kept.processes}
+            elif hold_places:
+                out: dict[str, Process] = {}
+                for n, pr in p.processes.items():
+                    if n in kept.processes:
+                        out[n] = kept.processes[n]
+                    elif n in procs:
+                        h = hole(n, set(p.processes) | set(out))
+                        status = pr.status if pr.status not in (STATUS_RUNNING, STATUS_SCHEDULED) else STATUS_ABORTED
+                        out[h] = Process(h, "None", pr.type_label, status)
+                kept.processes = out
+            else:
+                kept.processes = {n: pr for n, pr in kept.processes.items() if not is_hole(n)}
             fn_del = self._path(procs[0] + "deleted_pipeline.star")
             if fn_del.parent.is_dir():  # a job directory removed by hand: RELION writes no file there either
                 write_star(fn_del, deleted, atomic=False)
@@ -354,6 +427,26 @@ class PipelineOps:
                 self._delete_node_files(p, pr)
             kept.write(self.project_dir, self.pipeline_name, lock)  # RELION re-reads and writes once more
             return procs
+
+    def pipeliners_running(self) -> bool:
+        """Whether a relion_pipeliner may run jobs in the project now (processes.pipeliners_in; True when the
+        processes cannot be listed)."""
+        from cryo_savanna.project import processes
+        try:
+            return bool(processes.pipeliners_in(self.project_dir))
+        except processes.ForceAbortError:
+            return True
+
+    def drop_holes(self) -> list[str]:
+        """Remove the holes that deletions left (see delete), once no relion_pipeliner runs jobs here: the jobs
+        after them move up. Returns the holes removed."""
+        with self._lock("dropDeletedPlaces") as lock:
+            p = self._read()
+            holes = [n for n in p.processes if is_hole(n)]
+            if holes:
+                p.processes = {n: pr for n, pr in p.processes.items() if not is_hole(n)}
+                p.write(self.project_dir, self.pipeline_name, lock)
+            return holes
 
     def _clear_trash(self, job: str) -> None:
         """Remove the earlier copy of ``job`` in Trash/ (RELION's "rm -rf Trash/<job>"). What cannot be

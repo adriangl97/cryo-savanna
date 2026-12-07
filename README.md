@@ -37,9 +37,13 @@ and can be used interchangeably, even at the same time, on the same project.
   came from, and a graph tree whose job cards show the key information about each job. Which input
   counts as the main one can be changed per job.
 - A filter (Ctrl+F) by name, alias, job type, the program behind External jobs, or SLURM state and
-  node, plus a status menu and "Hide failed/aborted".
-- Stars (Ctrl+B) to mark jobs, shown in the list and the tree, with a "Starred"
+  node, plus a status menu and a toggle to hide failed and aborted jobs.
+- Stars (Ctrl+B) to mark jobs, shown in the list and the tree, with a ★ (starred only)
   filter. The filter follows the the tree, fading non-related jobs.
+- Workspaces to organise the jobs of a big project: pick one in the filter row to see its jobs
+  (with the jobs they come from greyed), put a job in one with or without its downstream jobs, and new
+  jobs go in the workspace shown. A job can be in several workspaces.
+- Arrange the tree by hand (Edit): drag cards, several at once, with snapping guides. It is saved with the project.
 - An Options tab for every job, with the settings that differ from the defaults in bold.
 - Live updates: jobs started from RELION's GUI or a script appear on their own, and the views of a
   running job follow its new files.
@@ -59,7 +63,10 @@ and can be used interchangeably, even at the same time, on the same project.
 - Tilt series, tomograms and the particles picked in them.
 - A Files tab for every job: STAR files as sortable tables with column plots, and MRC images,
   stacks and volumes.
-- Any viewer can be opened in its own window (⧉ or Ctrl+Shift+P).
+- Double-click a job for its overview, options, results and logs in a window of its own, one per job
+  (or docked on the right: Preferences). Any viewer can be opened in its own window (⧉ or Ctrl+Shift+P).
+- Drag a job from the list or the tree onto an input field of the docked job editor to fill it with that
+  job's output.
 
 **Running jobs**
 
@@ -105,6 +112,9 @@ and can be used interchangeably, even at the same time, on the same project.
   series per GPU, with the alignment written back into RELION's tilt-series STAR files (for
   RELION's Reconstruct tomograms) and the tomograms in a tomograms.star; or reconstruction only,
   with an existing alignment.
+  - Defocus handedness (rlnTomoHand) of aligned tilt series: CTFFIND fits the defocus of patches of the
+  tilted images, and its change with depth in the alignment's geometry (RELION's own model) gives the
+  sign.
   - MemBrain-seg membrane segmentation of RELION 5 tomograms (from its own conda environment), one
   tomogram per GPU, with optional score maps, connected components, uncertainty maps and skeletons, shown
   beside the tomograms while the job runs. The score maps are shown over the tomograms (the voxels above a
@@ -184,7 +194,7 @@ Right-click a job in the list or the tree for its menu.
 | Ctrl+2 | Tree | Del | Delete |
 | Ctrl+0 | Fit tree | Ctrl+E | Job editor |
 | Ctrl+Shift+P | Viewer in its own window | Ctrl+, | Preferences |
-| Ctrl+B | Star / unstar the job | | |
+| Ctrl+B | Star / unstar the job | Ctrl+Return | Job in its own window |
 
 Help → Keyboard shortcuts (F1) lists them all.
 
@@ -207,7 +217,9 @@ job's Masks tab. Splits of zero-weight particles run through `cryo_savanna/split
 `cryo_savanna/membrain_runner.py` (copied as `.cryo-savanna/membrain_runner.py`), which runs `membrain` from
 the conda environment named in the job: cryo-savanna does not include or import MemBrain-seg. CryoSPARC
 particles to RELION run through `cryo_savanna/csparc_runner.py` (copied as `.cryo-savanna/csparc_runner.py`),
-which runs pyem's `csparc2star.py` from the conda environment named in the job. All of them import the helpers they
+which runs pyem's `csparc2star.py` from the conda environment named in the job. Defocus handedness jobs run
+through `cryo_savanna/hand_runner.py` (copied as `.cryo-savanna/hand_runner.py`), which runs the CTFFIND
+executable named in the job. All of them import the helpers they
 share from `cryo_savanna/runner_common.py`, copied with them as `.cryo-savanna/runner_common.py`.
 
 ### SLURM

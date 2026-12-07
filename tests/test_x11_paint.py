@@ -262,3 +262,146 @@ def test_new_job_search_resizes_the_menu_once_per_key(qtbot):
     settle(qtbot, 10)
     assert [a.text() for a in m.matches()] == ["relion_tool_2"] + [f"relion_tool_{i}" for i in range(20, 29)]
     assert m.height() == m.sizeHint().height()  # the window as QMenu would have made it
+
+
+# ---------------------------------------------------------------------------- the tree's Edit (ui/graph_edit.py)
+
+def _edit_window(qtbot, tmp_path, spa_copy):
+    w = MainWindow(spa_copy, poll_s=1000, settings=QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
+    qtbot.addWidget(w)
+    w.resize(1400, 850)
+    w.show()
+    w.load_now()
+    w.views.setCurrentWidget(w.graph)
+    w.graph.editor.start()
+    settle(qtbot, 100)
+    return w
+
+
+def _empty_point(g):
+    """A point of the view on no card and no link (a box starts there)."""
+    from qtpy.QtCore import QPoint
+    vp = g.viewport()
+    for y in range(10, vp.height() - 10, 15):
+        for x in range(10, vp.width() // 2, 15):
+            if g.itemAt(x, y) is None:
+                return QPoint(x, y)
+    raise AssertionError("no empty space in view")
+
+
+def test_tree_edit_drag_paints_the_cards_moved_not_the_view(qtbot, tmp_path, spa_copy, monkeypatch):
+    from qtpy.QtCore import QPoint, Qt
+    from qtpy.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Discard)
+    w = _edit_window(qtbot, tmp_path, spa_copy)
+    g = w.graph
+    vp = g.viewport()
+    full = vp.width() * vp.height()
+    card = g.nodes["Refine3D/job011/"]
+    g.centerOn(card)
+    settle(qtbot)
+    painted = Painted(vp)
+    start = g.mapFromScene(card.pos())
+    qtbot.mousePress(vp, Qt.LeftButton, Qt.NoModifier, start)
+    frames = 12
+    for i in range(1, frames + 1):
+        qtbot.mouseMove(vp, start + QPoint(i * 6, i * 4))
+        qtbot.wait(45)  # longer than a frame: every move is drawn
+    scale2 = g.transform().m11() ** 2
+    card_px = card.sceneBoundingRect().width() * card.sceneBoundingRect().height() * scale2
+    boxes = sum(e.boundingRect().width() * e.boundingRect().height() for e in g.edges_of(card.name)) * scale2
+    assert painted.events >= frames // 2
+    # the card (where it was and is) and strips along its links: not the view, not the links' boxes
+    assert painted.px / painted.events < 2.5 * card_px + 0.5 * boxes < 0.25 * full
+    painted.reset()
+    qtbot.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, start + QPoint(frames * 6, frames * 4))
+    settle(qtbot)
+    assert painted.px < card_px  # dropped where it is drawn already
+    painted.reset()
+    g.editor.undo()  # back: that card and its links again, not every link of the tree
+    settle(qtbot)
+    assert 0 < painted.px < 0.25 * full
+
+
+def test_tree_edit_selection_paints_strips_of_links_not_their_boxes(qtbot, tmp_path, spa_copy, monkeypatch):
+    from qtpy.QtCore import Qt
+    from qtpy.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Discard)
+    w = _edit_window(qtbot, tmp_path, spa_copy)
+    g = w.graph
+    vp = g.viewport()
+    a, b = g.nodes["Refine3D/job011/"], g.nodes["Extract/job005/"]
+    g.centerOn(a)
+    settle(qtbot)
+    qtbot.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, g.mapFromScene(a.pos()))
+    settle(qtbot)
+    painted = Painted(vp)
+    g.centerOn(a)  # (no scroll: it is centred already)
+    qtbot.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, g.mapFromScene(b.pos()))
+    settle(qtbot)
+    scale2 = g.transform().m11() ** 2
+    cards = sum(c.sceneBoundingRect().width() * c.sceneBoundingRect().height() for c in (a, b)) * scale2
+    boxes = sum(e.boundingRect().width() * e.boundingRect().height()
+                for c in (a, b) for e in g.edges_of(c.name)) * scale2
+    assert w.current == b.name
+    assert painted.px < cards + 0.5 * boxes  # the two cards, and strips along their links
+
+
+def test_tree_edit_box_paints_its_outline_not_its_inside(qtbot, tmp_path, spa_copy, monkeypatch):
+    from qtpy.QtCore import QPoint, Qt
+    from qtpy.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Discard)
+    w = _edit_window(qtbot, tmp_path, spa_copy)
+    g = w.graph
+    vp = g.viewport()
+    g.scene().clearSelection()
+    origin = _empty_point(g)
+    end = QPoint(vp.width() - 20, vp.height() - 20)
+    painted = Painted(vp)
+    qtbot.mousePress(vp, Qt.LeftButton, Qt.NoModifier, origin)
+    steps = 10
+    for i in range(1, steps + 1):
+        qtbot.mouseMove(vp, origin + (end - origin) * i / steps)
+        qtbot.wait(45)
+    qtbot.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, end)
+    settle(qtbot)
+    box = abs(end.x() - origin.x()) * abs(end.y() - origin.y())
+    selected = g.selected_cards()
+    assert len(selected) > 3 and w.current in {c.name for c in selected}  # cards in the box, one of them shown
+    cards = sum(c.sceneBoundingRect().width() * c.sceneBoundingRect().height() for c in selected) * g.transform().m11() ** 2
+    assert painted.px < 2 * cards + 0.1 * box * steps  # the cards it selects and its outline, not its inside each time
+
+
+def test_tree_edit_drawing_only_strips_leaves_nothing_behind(qtbot, tmp_path, spa_copy, monkeypatch):
+    """What the drags, the drop and Undo draw again (strips, cards) is all that changed: the view is as a full
+    drawing of it."""
+    from qtpy.QtCore import QPoint, Qt
+    from qtpy.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Discard)
+    w = _edit_window(qtbot, tmp_path, spa_copy)
+    g = w.graph
+    vp = g.viewport()
+    card = g.nodes["Refine3D/job011/"]
+    g.centerOn(card)
+    settle(qtbot)
+
+    def as_drawn_whole(what):
+        shown = vp.grab().toImage()
+        vp.update()
+        settle(qtbot, 40)
+        assert shown == vp.grab().toImage(), f"left behind after {what}"
+
+    start = g.mapFromScene(card.pos())
+    qtbot.mousePress(vp, Qt.LeftButton, Qt.NoModifier, start)
+    settle(qtbot)
+    as_drawn_whole("the press")
+    for i in range(1, 7):
+        qtbot.mouseMove(vp, start + QPoint(i * 40, i * 12))  # far: its children end up above it
+        qtbot.wait(45)
+        as_drawn_whole(f"move {i}")
+    qtbot.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, start + QPoint(240, 72))
+    settle(qtbot)
+    as_drawn_whole("the drop")
+    g.editor.undo()
+    settle(qtbot)
+    as_drawn_whole("undo")

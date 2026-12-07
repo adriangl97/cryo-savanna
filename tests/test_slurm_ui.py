@@ -267,7 +267,8 @@ def test_a_refine_job_that_hit_the_time_limit_is_continued_from_its_last_iterati
     monkeypatch.setattr(w.actions.pipeliner, "continue_job", lambda j, js, **kw: continued.append((j, js)))
     assert set(w.queue_now().lost) == {job}
     deadline = time.time() + 20
-    while not continued and time.time() < deadline:
+    # until it is noted too: that is written in the worker thread after continue_job returns
+    while (not continued or not autocontinue.times_continued(spa_copy, job)) and time.time() < deadline:
         w.actions.wait(1000)
         from qtpy.QtWidgets import QApplication
         QApplication.processEvents()

@@ -44,7 +44,8 @@ DEFAULTS = {
     "cache_mb": 2048,  # micrograph previews kept on disk
     "chimerax": "",  # ChimeraX to use instead of the one on PATH
     "theme": "light",  # colours of the window: light or dark (style.THEMES; a saved "system" is light)
-    "editor": "window",  # where the job editor opens (EDITOR_PLACES)
+    "editor": "docked",  # where the job editor opens (EDITOR_PLACES)
+    "job_view": "window",  # where a job's overview, options, results and logs are shown (JOB_VIEW_PLACES)
     "scratch_dir": "",  # default "Copy particles to scratch directory" of new jobs (as $RELION_SCRATCH_DIR)
     "scratch_own": False,  # a savanna_NNN subdirectory when another job uses the scratch directory (off: as RELION's GUI)
     "gpu_queue": True,  # runs of jobs that use GPUs of this machine wait until those GPUs are free
@@ -56,8 +57,13 @@ DEFAULTS = {
 
 SCRATCH_VAR = scratch.ENV_VAR
 
-EDITOR_PLACES = {"window": "In its own window", "docked": "Docked in the main window"}
-CHOICES = {"theme": THEMES, "editor": EDITOR_PLACES}  # preferences with a fixed set of values
+EDITOR_PLACES = {"docked": "Docked in the main window", "window": "In its own window"}
+JOB_VIEW_PLACES = {"window": "In a window of its own (double-click a job)",
+                   "docked": "Docked in the main window (the selected job)"}
+CHOICES = {"theme": THEMES, "editor": EDITOR_PLACES, "job_view": JOB_VIEW_PLACES}  # preferences with fixed values
+# the defaults of these changed (the job editor docked again, the job's overview in its own window): a value saved
+# before is dropped once, as every OK in the preferences saved every value, chosen or not
+RESET_ONCE = ("layout_v2", ("editor",))
 
 # keys handled inside the viewers (not QActions, so not found by shortcuts_html's scan)
 VIEWER_KEYS = [
@@ -95,6 +101,16 @@ def setting(settings: QSettings, key: str):
 
 
 _set_here: str | None = None  # the CRYO_SAVANNA_CHIMERAX value these preferences put in the environment
+
+
+def reset_changed_defaults(settings: QSettings) -> None:
+    """Drop, once, the saved values of preferences whose default changed (RESET_ONCE)."""
+    flag, keys = RESET_ONCE
+    if settings.value(flag):
+        return
+    for key in keys:
+        settings.remove(key)
+    settings.setValue(flag, True)
 
 
 def thread_limit(settings: QSettings) -> int:
@@ -141,6 +157,14 @@ class PreferencesDialog(QDialog):
         self.editor.setCurrentIndex(self.editor.findData(setting(settings, "editor")))
         self.editor.setToolTip("Where New job, Clone, Continue and the Job editor action (Ctrl+E) open the job editor")
         form.addRow("Job editor", self.editor)
+        self.job_view = QComboBox()
+        for key, text in JOB_VIEW_PLACES.items():
+            self.job_view.addItem(text, key)
+        self.job_view.setCurrentIndex(self.job_view.findData(setting(settings, "job_view")))
+        self.job_view.setToolTip("Where a job's overview, options, results and logs are shown: a window for each job "
+                                 "double-clicked in the list or the tree, or a panel on the right of the main "
+                                 "window that follows the selected job")
+        form.addRow("Job overview and results", self.job_view)
         self.poll = QDoubleSpinBox()
         self.poll.setRange(0.5, 600)
         self.poll.setSuffix(" s")
@@ -342,6 +366,7 @@ class PreferencesDialog(QDialog):
         s.setValue("auto_continue", self.auto_continue.isChecked())
         s.setValue("theme", self.theme.currentData())
         s.setValue("editor", self.editor.currentData())
+        s.setValue("job_view", self.job_view.currentData())
         super().accept()
 
 

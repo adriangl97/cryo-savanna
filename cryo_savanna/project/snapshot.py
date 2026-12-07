@@ -19,11 +19,14 @@ from pathlib import Path
 from cryo_savanna.jobdefs.external_jobs import EXTERNAL, program_title
 from cryo_savanna.jobdefs.model import JobDefs
 from cryo_savanna.project import references
+from cryo_savanna.project.arrangement import Arrangement
 from cryo_savanna.project.jobstar import JobStar
 from cryo_savanna.project.lineage import job_holding, primary_parents
 from cryo_savanna.project.main_inputs import MainInputs
+from cryo_savanna.project.ops import keeps_place
 from cryo_savanna.project.pipeline import Pipeline, Process
 from cryo_savanna.project.stars import Stars
+from cryo_savanna.project.workspaces import Workspaces
 from cryo_savanna.relion_consts import (
     RELION_JOB_EXIT_ABORTED,
     RELION_JOB_EXIT_FAILURE,
@@ -63,6 +66,7 @@ class JobInfo:
     modified: float | None = None  # latest activity in the job directory (epoch seconds)
     program: str = ""  # External jobs: the program they run (shown with the type, found by the filter)
     starred: bool = False  # starred in cryo-savanna (project/stars.py)
+    workspaces: tuple[str, ...] = ()  # the workspaces it is in (project/workspaces.py)
     reference_maps: dict[str, str] = field(default_factory=dict)  # several references: map -> its job (other_parents)
 
     @property
@@ -78,6 +82,27 @@ class ProjectSnapshot:
     roots: list[str]
     pipeline_stamp: Stamp
     loaded_at: float
+    workspaces: tuple[str, ...] = ()  # every workspace of the project, in order (project/workspaces.py)
+    arrangement: dict[str, tuple[float, float]] = field(default_factory=dict)  # the tree's cards placed by hand
+    arrangement_stamp: tuple | None = None  # changes when the arrangement does (project/arrangement.py)
+
+    def workspace_jobs(self, name: str) -> set[str]:
+        """The jobs of the pipeline in workspace ``name``."""
+        return {n for n, j in self.jobs.items() if name in j.workspaces}
+
+    def downstream(self, job: str) -> list[str]:
+        """``job`` and every job that uses its outputs, directly or through others (pipeline order)."""
+        kids: dict[str, list[str]] = {}
+        for n, j in self.jobs.items():
+            for p in {j.primary_parent, *j.other_parents} - {None}:
+                kids.setdefault(p, []).append(n)
+        seen, stack = {job}, [job]
+        while stack:
+            for c in kids.get(stack.pop(), ()):
+                if c not in seen:
+                    seen.add(c)
+                    stack.append(c)
+        return [n for n in self.jobs if n in seen]
 
     def structure_key(self) -> tuple:
         """Changes when jobs, their parents, their names or what they run change, not when only statuses change.
@@ -102,15 +127,21 @@ class ProjectLoader:
     """Builds ProjectSnapshots for one project. Not thread-safe: use from one thread at a time."""
 
     def __init__(self, project_dir: str | os.PathLike, defs: JobDefs | None = None, pipeline_name: str = "default",
-                 main_inputs: MainInputs | None = None, stars: Stars | None = None):
+                 main_inputs: MainInputs | None = None, stars: Stars | None = None,
+                 workspaces: Workspaces | None = None, arrangement: Arrangement | None = None):
         """``main_inputs``: the main inputs chosen in cryo-savanna (project/main_inputs.py); a change to
         them is picked up by the next refresh, like a change of the pipeline. ``stars``: the starred
-        jobs (project/stars.py), also picked up by the next refresh."""
+        jobs (project/stars.py), also picked up by the next refresh, as are ``workspaces``
+        (project/workspaces.py) and the tree's ``arrangement`` (project/arrangement.py)."""
         self.project_dir = Path(project_dir).resolve()
         self.main_inputs = main_inputs
         self._main_stamp: tuple | None = None
         self.stars = stars
         self._stars_stamp: tuple | None = None
+        self.workspaces = workspaces
+        self._workspaces_stamp: tuple | None = None
+        self.arrangement = arrangement
+        self._arrangement_stamp: tuple | None = None
         self.defs = defs or JobDefs.load()
         self.pipeline_path = self.project_dir / f"{pipeline_name}_pipeline.star"
         self.pipeline_name = pipeline_name
@@ -149,7 +180,10 @@ class ProjectLoader:
             return self._snapshot
         live = self._live_stamps(old.pipeline)
         starred = self.stars.stamp() if self.stars is not None else None
-        if live != self._live or starred != self._stars_stamp:
+        grouped = self.workspaces.stamp() if self.workspaces is not None else None
+        placed = self.arrangement.stamp() if self.arrangement is not None else None
+        if live != self._live or starred != self._stars_stamp or grouped != self._workspaces_stamp \
+                or placed != self._arrangement_stamp:
             self._snapshot = self._rebuild(old.pipeline, old.pipeline_stamp, old, live)
             return self._snapshot
         return None
@@ -194,13 +228,25 @@ class ProjectLoader:
         if self.stars is not None:
             self._stars_stamp = self.stars.stamp()
         starred = self.stars.starred() if self.stars is not None else set()
+        if self.workspaces is not None:
+            self._workspaces_stamp = self.workspaces.stamp()
+        groups = self.workspaces.all() if self.workspaces is not None else {}
+        in_groups: dict[str, list[str]] = {}
+        if self.arrangement is not None:
+            self._arrangement_stamp = self.arrangement.stamp()
+        placed = self.arrangement.positions() if self.arrangement is not None else {}
+        for ws, members in groups.items():
+            for job in members:
+                in_groups.setdefault(job, []).append(ws)
         jobs: dict[str, JobInfo] = {}
         for name, pr in pipeline.processes.items():
+            if keeps_place(name):  # only a place in the pipeline (an overwrite, a deletion while runs go)
+                continue
             primary = parents[name]
             maps = refs.get(name, {})
             others = [x for x in dict.fromkeys(pipeline.parents(name) + list(maps.values())) if x not in (primary, name)]
             jobs[name] = JobInfo(pr, primary, others, program=self._program(pr), starred=name in starred,
-                                 reference_maps=maps)
+                                 workspaces=tuple(in_groups.get(name, ())), reference_maps=maps)
         roots = []
         for name, info in jobs.items():
             if info.primary_parent is None or info.primary_parent not in jobs:
@@ -215,7 +261,8 @@ class ProjectLoader:
             else:
                 info.status, info.pending_update = self._effective_status(info.process)
                 info.modified = self._modified(name)
-        snap = ProjectSnapshot(self.project_dir, pipeline, jobs, roots, st, time.time())
+        snap = ProjectSnapshot(self.project_dir, pipeline, jobs, roots, st, time.time(), tuple(groups),
+                               placed, self._arrangement_stamp)
         self._live = live
         return snap
 

@@ -18,7 +18,7 @@ from qtpy.QtGui import QKeySequence
 from qtpy.QtWidgets import QAction, QMainWindow, QMenu
 
 from cryo_savanna.env.relion_env import RelionEnv
-from cryo_savanna.jobdefs import aretomo_jobs, csparc_jobs, membrain_jobs, split_jobs, tomomask_jobs
+from cryo_savanna.jobdefs import aretomo_jobs, csparc_jobs, hand_jobs, membrain_jobs, split_jobs, tomomask_jobs
 from cryo_savanna.jobdefs.cli_catalog import CATEGORIES, describe
 from cryo_savanna.jobdefs.model import JobDefs
 from cryo_savanna.jobdefs.pytom_jobs import DESCRIPTIONS as PYTOM_DESCRIPTIONS
@@ -49,6 +49,7 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
                  tomo: bool, readonly: bool, flag_source=None):
         super().__init__(window, defs, env, type_names, tomo, readonly, flag_source)
         self._tips: dict[QAction, str] = {}  # what each action does: its tooltip, before the shortcut and why not
+        self.workspace_menu: QMenu | None = None  # Job → Workspaces (ui/workspaces.py), set by the window
         self._build_actions()
 
     # ------------------------------------------------------------------ actions and menus
@@ -149,6 +150,8 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
                      for k, t in tomomask_jobs.MENU_TEXT.items()],  # pytom's tomogram masks
                   [(f"aretomo:{k}", t, aretomo_jobs.DESCRIPTIONS[k], partial(self.new_aretomo_job, k))
                    for k, t in aretomo_jobs.MENU_TEXT.items()]
+                  + [(f"hand:{k}", t, hand_jobs.DESCRIPTIONS[k], partial(self.new_hand_job, k))
+                     for k, t in hand_jobs.MENU_TEXT.items()]  # rlnTomoHand of the alignment
                   + [(f"membrain:{k}", t, membrain_jobs.DESCRIPTIONS[k], partial(self.new_membrain_job, k))
                      for k, t in membrain_jobs.MENU_TEXT.items()],  # membranes in the tomograms
                   [(f"split:{k}", t, split_jobs.DESCRIPTIONS[k], partial(self.new_split_job, k))
@@ -185,6 +188,8 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
                   self.act_star, self.act_finished, self.act_failed, None, self.act_gentle, self.act_harsh, None,
                   self.act_delete, self.act_delete_all):
             m.addSeparator() if a is None else m.addAction(a)
+            if a is self.act_star and self.workspace_menu is not None:
+                m.addMenu(self.workspace_menu)
         m.exec(pos)
         m.deleteLater()  # a child of the window: it would stay until the window closes
 

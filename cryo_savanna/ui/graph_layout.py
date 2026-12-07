@@ -117,3 +117,68 @@ def layout_graph(snap: ProjectSnapshot, sizes: dict[str, tuple[float, float]] | 
             pos[n] = (x - left + x_off, tops[d] + rows[d] / 2)
         x_off += (right - left) + COMPONENT_GAP
     return GraphLayout(pos, routes, primary)
+
+
+# ---------------------------------------------------------------------------- cards arranged by hand
+
+Point = tuple[float, float]
+
+
+def _overlaps(rect: tuple[float, float, float, float], rects: list[tuple[float, float, float, float]]) -> bool:
+    x0, y0, x1, y1 = rect
+    return any(x0 < b[2] and b[0] < x1 and y0 < b[3] and b[1] < y1 for b in rects)
+
+
+def place_new(snap: ProjectSnapshot, sizes: dict[str, tuple[float, float]], saved: dict[str, Point]) -> dict[str, Point]:
+    """Every card's centre in an arrangement made by hand (project/arrangement.py): the saved places, and for a
+    job without one (new since), below the job it comes from, moved right until it overlaps no card; a job that
+    comes from none (or from another new one placed later) goes right of everything, at the top."""
+    size = {n: sizes.get(n, (NODE_W, NODE_H)) for n in snap.jobs}
+    pos = {n: saved[n] for n in snap.jobs if n in saved}
+
+    def rect(n: str, x: float, y: float, gap: float = 0.0) -> tuple[float, float, float, float]:
+        w, h = size[n]
+        return x - w / 2 - gap, y - h / 2 - gap, x + w / 2 + gap, y + h / 2 + gap
+    rects = [rect(n, *p) for n, p in pos.items()]
+    for n in snap.jobs:
+        if n in pos:
+            continue
+        w, h = size[n]
+        p = snap.jobs[n].primary_parent
+        if p in pos and p != n:
+            x, y = pos[p][0], pos[p][1] + size[p][1] / 2 + LAYER_GAP + h / 2
+        else:
+            x = max((r[2] for r in rects), default=0.0) + COMPONENT_GAP + w / 2
+            y = min((r[1] for r in rects), default=0.0) + h / 2
+        while _overlaps(rect(n, x, y, NODE_GAP / 2), rects):
+            x += (w + NODE_GAP) / 2
+        pos[n] = (x, y)
+        rects.append(rect(n, x, y))
+    return pos
+
+
+def tidy_under_parent(snap: ProjectSnapshot, auto: dict[str, Point], current: dict[str, Point],
+                      selected: set[str]) -> dict[str, Point]:
+    """New places of the ``selected`` cards: as the automatic layout (``auto``) has them, but each group of them
+    (a selected job and the selected jobs below it) hung below the parent of its top job where that card is now
+    (``current``). A group whose top job has no parent stays where its top card is."""
+    def parent(n: str) -> str | None:
+        p = snap.jobs[n].primary_parent if n in snap.jobs else None
+        return p if p in current and p != n else None
+
+    out: dict[str, Point] = {}
+    anchors: dict[str, Point] = {}  # top job of a group -> its new place
+    for n in (n for n in snap.jobs if n in selected and n in auto and n in current):
+        top, seen = n, {n}
+        while (p := parent(top)) in selected and p not in seen and p in auto:
+            top = p
+            seen.add(p)
+        if top not in anchors:
+            p = parent(top)
+            if p is not None and p in auto:
+                anchors[top] = (current[p][0] + auto[top][0] - auto[p][0], current[p][1] + auto[top][1] - auto[p][1])
+            else:
+                anchors[top] = current[top]
+        ax, ay = anchors[top]
+        out[n] = (ax + auto[n][0] - auto[top][0], ay + auto[n][1] - auto[top][1])
+    return out

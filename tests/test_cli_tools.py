@@ -15,8 +15,8 @@ import pytest
 from cryo_savanna import cli_runner
 from cryo_savanna.env.relion_env import RelionEnv
 from cryo_savanna.jobdefs.cli_catalog import CATEGORIES, POSITIONAL, cli_programs, describe
-from cryo_savanna.jobdefs.cli_tools import (RUNNER, RUNNER_IN_PROJECT, CliCatalog, cli_program_of, install_runner,
-                                            output_path, runner_command)
+from cryo_savanna.jobdefs.cli_tools import (RUNNER, RUNNER_IN_PROJECT, CliCatalog, cli_program_of, drop_own_inputs,
+                                            install_runner, output_path, runner_command)
 from cryo_savanna.jobdefs.flags import JOB_PROGRAMS, FlagSource
 from cryo_savanna.jobdefs.model import JobDefs
 from cryo_savanna.project.jobstar import JobStar
@@ -139,6 +139,40 @@ def test_inputs_link_the_job_into_the_pipeline(spa_project):
     values = v.default_values(ENV) | {"--i": "Refine3D/job011/run_class001.mrc", "--o": "x.mrc"}
     o = v.make_jobstar(values, False, "External/job020/", p).options
     assert o["in_3dref"] == "Refine3D/job011/run_class001.mrc" and o["in_part"] == ""
+
+
+def test_overwriting_does_not_make_the_outputs_inputs(spa_project):
+    """Overwritten from its form, a job's outputs are still nodes of the pipeline (made by its last run): they
+    are not its inputs, or the run would wait for ever for files the job itself writes."""
+    from cryo_savanna.project.pipeline import Node
+    p = Pipeline.read(spa_project)
+    v = CATALOG.variant("relion_image_handler")
+    job = "Refine3D/job011/"  # a job of the pipeline, its map named as the output: as an External job's own
+    values = v.default_values(ENV) | {"--i": "Extract/job005/particles.star", "--o": f"{job}run_class001.mrc"}
+    o = v.make_jobstar(values, False, job, p).options
+    assert o["in_part"] == "Extract/job005/particles.star"
+    assert not any(o[k].startswith(job) for k in ("in_mov", "in_mic", "in_part", "in_coords", "in_3dref", "in_mask"))
+    # an output outside the job's directory that is a node of another job: also not an input
+    other = "Refine3D/job011/run_class001.mrc"
+    assert other in p.nodes and p.nodes[other].producer
+    values = v.default_values(ENV) | {"--i": "cli_input.mrc", "--o": other}
+    assert v.make_jobstar(values, False, "External/job020/", p).options["in_3dref"] == ""
+    # a positional tool's output
+    merge = CATALOG.variant("relion_merge_particles")
+    p.nodes["External/job020/particles.star"] = Node("External/job020/particles.star", "ParticleGroupMetadata",
+                                                     producer="External/job020/")
+    o = merge.make_jobstar(merge.default_values(ENV) | {"inputs": "Extract/job005/particles.star"}, False,
+                           "External/job020/", p).options
+    assert o["in_part"] == "Extract/job005/particles.star" and "External/job020/" not in o["in_mic"]
+
+
+def test_drop_own_inputs():
+    """A job.star saved before the fix (its outputs in its input fields) is mended when overwritten."""
+    js = JobStar("relion.external", options={"in_part": "External/job012/particles.star",
+                                             "in_3dref": "Refine3D/job011/run_class001.mrc", "in_mask": ""})
+    assert drop_own_inputs(js, "External/job012/") == ["in_part"]
+    assert js.options["in_part"] == "" and js.options["in_3dref"] == "Refine3D/job011/run_class001.mrc"
+    assert drop_own_inputs(js, "External/job01") == []  # a whole directory name, not a prefix of one
 
 
 # ---------------------------------------------------------------------------- cli_runner

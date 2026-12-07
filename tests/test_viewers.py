@@ -43,9 +43,10 @@ def settle(qtbot, rounds: int = 6) -> None:
 @pytest.fixture
 def window(qtbot, tmp_path):
     def make(project):
+        settings = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+        settings.setValue("job_view", "docked")  # the selected job's viewers on the right of the main window
         w = MainWindow(project, poll_s=1000, env=RelionEnv({}), flag_source=FlagSource(which=lambda p: None),
-                       settings=QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat),
-                       slurm=SlurmClient(which=lambda p: None))
+                       settings=settings, slurm=SlurmClient(which=lambda p: None))
         qtbot.addWidget(w)
         w.resize(1400, 900)
         w.show()

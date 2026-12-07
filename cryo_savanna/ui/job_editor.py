@@ -42,8 +42,8 @@ import os
 import re
 from pathlib import Path
 
-from qtpy.QtCore import QEvent, QObject, Qt, QThreadPool, Signal
-from qtpy.QtGui import QFont, QPalette
+from qtpy.QtCore import QEvent, QObject, QPoint, Qt, QThreadPool, Signal
+from qtpy.QtGui import QColor, QFont, QPalette
 from qtpy.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -86,6 +86,7 @@ from cryo_savanna.project.scratch import SCRATCH_KEY
 from cryo_savanna.project.scratch import base_dir as scratch_base_dir
 from cryo_savanna.project.selection import interactive_kind
 from cryo_savanna.ui.flag_panel import AdvancedPanel, FlagsTask
+from cryo_savanna.ui.job_drag import dragged_job
 from cryo_savanna.ui.pacing import pace_splitters
 from cryo_savanna.ui.presets_dialog import ManagePresetsDialog, SavePresetDialog
 
@@ -115,6 +116,13 @@ def qt_file_filter(pattern: str) -> str:
         out.append(part if "(" in part else f"{part} ({part})")
     out.append("All files (*)")
     return ";;".join(out)
+
+
+def pattern_globs(pattern: str) -> list[str]:
+    """The file name globs of RELION's file pattern ([]: any file)."""
+    globs = [g for part in qt_file_filter(pattern).split(";;")[:-1]
+             for m in [re.search(r"\(([^)]*)\)", part)] if m for g in m.group(1).split()]
+    return [] if "*" in globs else globs
 
 
 def _before_nth(label: str, n: int) -> str:
@@ -267,7 +275,69 @@ class SliderWidget(TextWidget):
         self._to_slider(v)
 
 
-class FileWidget(TextWidget):
+class DropTarget:
+    """An input field that takes a job dragged from the list or the tree (ui/job_drag.py): one of the job's outputs
+    that fits it (JobEditor.drop_choices), chosen from a menu when several do. While a job is dragged, the fields
+    it fits are tinted (JobEditor.show_drag)."""
+
+    TINT, HOVER = 0.35, 0.6  # how much of the highlight colour: a field the job fits, the one it is over
+
+    def _init_drops(self) -> None:
+        self.setAcceptDrops(True)  # the line edit and the combo box pass on drags of a job (no text in them)
+        self._mark = 0.0
+
+    def takes_drops(self) -> bool:
+        """In use and editable (a reference map set from a list of several is not)."""
+        return self.isEnabled() and self.focus_target().isEnabled()
+
+    def _event_job(self, e) -> str | None:
+        job = dragged_job(e.mimeData())
+        return job if job is not None and self.takes_drops() and self.editor.drop_choices(self.opt.key, job) else None
+
+    def dragEnterEvent(self, e) -> None:
+        if self._event_job(e) is None:
+            e.ignore()
+            return
+        e.acceptProposedAction()
+        self.set_drop_mark(self.HOVER)
+
+    def dragMoveEvent(self, e) -> None:
+        if self._event_job(e) is None:
+            e.ignore()
+            return
+        e.acceptProposedAction()
+
+    def dragLeaveEvent(self, e) -> None:
+        self.set_drop_mark(self.TINT if self.editor.dragging else 0.0)
+
+    def dropEvent(self, e) -> None:
+        job = self._event_job(e)
+        if job is None:
+            e.ignore()
+            return
+        e.acceptProposedAction()
+        self.set_drop_mark(0.0)
+        pos = e.position().toPoint() if hasattr(e, "position") else e.pos()
+        self.editor.drop_job(self.opt.key, job, self.mapToGlobal(pos))
+
+    def set_drop_mark(self, amount: float) -> None:
+        """Tint the field's box with this much of the highlight colour (0: as it was)."""
+        if amount == self._mark:
+            return
+        self._mark = amount
+        target = self.focus_target()
+        if not amount:
+            target.setPalette(QPalette())  # the window's again
+            return
+        pal = target.palette()
+        base, hi = self.palette().color(QPalette.Base), self.palette().color(QPalette.Highlight)
+        mix = QColor.fromRgbF(*(a + (b - a) * amount for a, b in zip(base.getRgbF()[:3], hi.getRgbF()[:3])))
+        for role in (QPalette.Base, QPalette.Button):
+            pal.setColor(role, mix)
+        target.setPalette(pal)
+
+
+class FileWidget(DropTarget, TextWidget):
     def __init__(self, opt: OptionDef, editor: "JobEditor"):
         super().__init__(opt, editor)
         self.browse = QToolButton()
@@ -275,6 +345,7 @@ class FileWidget(TextWidget):
         self.browse.setToolTip("Browse")
         self.browse.clicked.connect(self._browse)
         self.layout_.addWidget(self.browse)
+        self._init_drops()
 
     def _start_dir(self) -> Path:
         proj = self.editor.project_dir
@@ -334,6 +405,7 @@ class NodeWidget(FileWidget):
         self.browse.setToolTip("Browse")
         self.browse.clicked.connect(self._browse)
         self.layout_.addWidget(self.browse)
+        self._init_drops()
         self.fill(editor.pipeline)
 
     def fill(self, pipeline: Pipeline | None) -> None:
@@ -480,6 +552,7 @@ class JobEditor(QWidget):
         self._reason = ""  # why jobs cannot run (set_permissions), shown in the status line
         self.own_scratch = False  # each job a savanna_NNN of its scratch directory (Preferences)
         self._inputs: dict[str, list[str]] = {}  # input_jobs, as last told (inputs_changed)
+        self.dragging: str | None = None  # a job dragged from the list or the tree (show_drag)
 
         self.title = QLabel()
         f = QFont(self.font())
@@ -522,6 +595,7 @@ class JobEditor(QWidget):
                                        "for every combination (each with its own alias)")
         self.variations_btn.clicked.connect(lambda: self.open_variations())
         self.close_btn = QPushButton("Close")
+        self.close_btn.setToolTip("Hide the job editor (Esc); Ctrl+E shows it again, as it was filled in")
         self.run_btn.clicked.connect(lambda: self._submit(False))
         self.schedule_btn.clicked.connect(lambda: self._submit(True))
         self.close_btn.clicked.connect(self.closed.emit)
@@ -1228,6 +1302,63 @@ class JobEditor(QWidget):
                     if label not in out.setdefault(job, []):
                         out[job].append(label)
         return out
+
+    # ------------------------------------------------------------------ jobs dropped on input fields
+    def drop_choices(self, key: str, job: str) -> list[tuple[str, str]]:
+        """What a field takes from ``job`` dropped on it: [(value, what it is)], in the pipeline's order. An input
+        node: the job's output nodes of the field's type; a file: its output files the field's pattern takes; a
+        folder: the job's directory. None from the job being continued or overwritten (its own files)."""
+        opt, p = self.options.get(key), self.pipeline
+        if opt is None or p is None or job not in p.processes or job == self.job or not is_input(opt):
+            return []
+        if opt.kind == "folder":
+            return [(job, "the job's directory")]
+        outputs = [n for n in p.nodes.values() if n.producer == job]
+        if opt.kind == "inputnode":
+            fits = [n for n in outputs if node_matches(n.type_label, n.type_depth, opt.node_type, opt.node_type_depth)
+                    and _name_matches(n.name, opt.pattern)]
+        else:
+            globs = pattern_globs(opt.pattern) if opt.pattern else []
+            fits = [n for n in outputs
+                    if not globs or any(fnmatch.fnmatch(os.path.basename(n.name), g) for g in globs)]
+        return [(n.name, n.type_label) for n in fits]
+
+    def show_drag(self, job: str | None) -> None:
+        """A job is being dragged from the list or the tree (None: dropped or given up): tint the fields it fits."""
+        self.dragging = job
+        for key, w in self.widgets.items():
+            if isinstance(w, DropTarget):
+                fits = job is not None and w.takes_drops() and bool(self.drop_choices(key, job))
+                w.set_drop_mark(DropTarget.TINT if fits else 0.0)
+
+    def drop_job(self, key: str, job: str, global_pos: QPoint | None = None) -> bool:
+        """``job`` dropped on the field ``key``: the output that fits, or the one chosen from a menu when several
+        do. Whether the field was filled."""
+        choices = self.drop_choices(key, job)
+        w = self.widgets.get(key)
+        if not choices or not isinstance(w, DropTarget) or not w.takes_drops():
+            return False
+        value = choices[0][0] if len(choices) == 1 else self.choose_output(key, choices, global_pos)
+        if value is None:
+            return False
+        w.set_value(value)
+        w.focus_target().setFocus()
+        label = self.options[key].label.strip().rstrip(":").strip() or key
+        self.status.setText(f"{label} ← {value}")
+        return True
+
+    def choose_output(self, key: str, choices: list[tuple[str, str]], global_pos: QPoint | None) -> str | None:
+        """The output a field takes, of several that fit it (drop_job): chosen from a menu where it was dropped."""
+        menu = QMenu(self)
+        label = self.options[key].label.strip().rstrip(":").strip() or key
+        menu.addSection(f"{label} ←")
+        for value, kind in choices:
+            a = menu.addAction(f"{os.path.basename(value.rstrip('/'))}    ({kind})")
+            a.setData(value)
+            a.setToolTip(value)
+        menu.setToolTipsVisible(True)
+        chosen = menu.exec(global_pos if global_pos is not None else self.mapToGlobal(self.rect().center()))
+        return chosen.data() if chosen is not None else None
 
     def _update_inputs(self, vals: dict[str, str] | None = None) -> None:
         inputs = self.input_jobs(vals)

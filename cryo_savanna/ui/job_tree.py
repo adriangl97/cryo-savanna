@@ -8,12 +8,13 @@ import contextlib
 import time
 
 from qtpy.QtCore import QEvent, QModelIndex, QSortFilterProxyModel, Qt, Signal
-from qtpy.QtGui import QFont, QStandardItem, QStandardItemModel
+from qtpy.QtGui import QFont, QGuiApplication, QPalette, QStandardItem, QStandardItemModel
 from qtpy.QtWidgets import QAbstractItemView, QHeaderView, QTreeView
 
 from cryo_savanna.project.snapshot import JobInfo, ProjectSnapshot
 from cryo_savanna.project.summary import JobSummary
 from cryo_savanna.ui import style
+from cryo_savanna.ui.job_drag import start_job_drag
 
 NAME_ROLE = Qt.UserRole + 1  # job name ("Class2D/job005/") on column 0
 SORT_ROLE = Qt.UserRole + 2
@@ -37,7 +38,8 @@ STATUS_FILTERS = {
 
 
 class JobFilterProxy(QSortFilterProxyModel):
-    """Text, status and star filter. Ancestors of matching jobs stay visible so the lineage is readable."""
+    """Text, status, star and workspace filter. Ancestors of matching jobs stay visible so the lineage is readable;
+    with a workspace, those not in it are greyed."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -47,14 +49,28 @@ class JobFilterProxy(QSortFilterProxyModel):
         self._statuses: set[str] | None = None
         self._hide_dead = False
         self._starred = False
+        self._members: set[str] | None = None  # the jobs of the workspace shown (None: every job)
 
-    def set_filter(self, text: str, statuses: set[str] | None, hide_failed: bool, starred: bool = False) -> None:
+    def set_filter(self, text: str, statuses: set[str] | None, hide_failed: bool, starred: bool = False,
+                   members: set[str] | None = None) -> None:
         def change() -> None:
             self._text = text.strip().lower()
             self._statuses = statuses
             self._hide_dead = hide_failed
             self._starred = starred
+            self._members = members
         self.refilter(change)
+
+    def outside(self, name: str) -> bool:
+        """Whether ``name`` is shown only as an ancestor of jobs of the workspace, not in it."""
+        return self._members is not None and name not in self._members
+
+    def data(self, index: QModelIndex, role: int = Qt.DisplayRole):
+        if role == Qt.ForegroundRole and self._members is not None and index.isValid():
+            src = self.mapToSource(index)
+            if self.outside(src.sibling(src.row(), COL_JOB).data(NAME_ROLE)):
+                return QGuiApplication.palette().color(QPalette.PlaceholderText)
+        return super().data(index, role)
 
     def refilter(self, change=None) -> None:
         """Re-run the filter, around ``change`` (Qt >= 6.9 wants begin/endFilterChange, Qt5 has neither)."""
@@ -69,7 +85,8 @@ class JobFilterProxy(QSortFilterProxyModel):
             self.invalidateFilter()
 
     def is_active(self) -> bool:
-        return bool(self._text) or self._statuses is not None or self._hide_dead or self._starred
+        return (bool(self._text) or self._statuses is not None or self._hide_dead or self._starred
+                or self._members is not None)
 
     def filterAcceptsRow(self, row: int, parent: QModelIndex) -> bool:
         m = self.sourceModel()
@@ -80,6 +97,8 @@ class JobFilterProxy(QSortFilterProxyModel):
         if self._statuses is not None and status not in self._statuses:
             return False
         if self._starred and not name_idx.data(STARRED_ROLE):
+            return False
+        if self._members is not None and name_idx.data(NAME_ROLE) not in self._members:
             return False
         if self._text:
             hay = " ".join(str(m.index(row, c, parent).data(Qt.DisplayRole) or "")
@@ -92,6 +111,8 @@ class JobFilterProxy(QSortFilterProxyModel):
 
 class JobTreeView(QTreeView):
     job_selected = Signal(str)
+    job_activated = Signal(str)  # double-clicked
+    drag_started = Signal(object)  # the job dragged (to an input field of the job editor); None: dropped or given up
 
     def __init__(self, type_names: dict[str, str], parent=None):
         super().__init__(parent)
@@ -126,6 +147,9 @@ class JobTreeView(QTreeView):
         self.collapsed.connect(lambda i: self._collapsed.add(self._name(i)))
         self.selectionModel().currentChanged.connect(self._on_current)
         self.clicked.connect(self._on_clicked)
+        self.doubleClicked.connect(lambda idx: idx.isValid() and self.job_activated.emit(self._name(idx)))
+        self.setDragEnabled(True)  # a job onto an input field of the job editor (startDrag)
+        self.setDragDropMode(QAbstractItemView.DragOnly)
 
     # ------------------------------------------------------------------ public
     @contextlib.contextmanager
@@ -322,8 +346,9 @@ class JobTreeView(QTreeView):
             self.scrollTo(idx)
         return True
 
-    def set_filter(self, text: str, statuses: set[str] | None, hide_failed: bool, starred: bool = False) -> None:
-        self.proxy.set_filter(text, statuses, hide_failed, starred)
+    def set_filter(self, text: str, statuses: set[str] | None, hide_failed: bool, starred: bool = False,
+                   members: set[str] | None = None) -> None:
+        self.proxy.set_filter(text, statuses, hide_failed, starred, members)
         if self.proxy.is_active():
             self.expandAll()
 
@@ -337,6 +362,19 @@ class JobTreeView(QTreeView):
                 out.append(self._name(parent))
             stack.extend(reversed(kids))
         return out
+
+    def startDrag(self, supported_actions) -> None:
+        """The job pressed, by name (ui/job_drag.py), not the row's cells."""
+        idx = self.currentIndex()
+        if not idx.isValid():
+            return
+        name = self._name(idx)
+        info = self._snapshot.jobs.get(name) if self._snapshot is not None else None
+        self.drag_started.emit(name)
+        try:
+            start_job_drag(self, name, style.job_label(name, info.process.alias) if info else name)
+        finally:
+            self.drag_started.emit(None)
 
     # ------------------------------------------------------------------ internals
     def _name(self, idx: QModelIndex) -> str:
@@ -355,8 +393,8 @@ class JobTreeView(QTreeView):
         if job.data(ICON_ROLE) != icon:
             job.setData(icon, ICON_ROLE)
             job.setIcon(style.status_icon(*icon))
-        job.setData(pr.name + (f"\nalias: {pr.alias}" if pr.has_alias else "") + ("\nstarred" if info.starred else ""),
-                    BASE_TIP_ROLE)
+        job.setData(pr.name + (f"\nalias: {pr.alias}" if pr.has_alias else "") + ("\nstarred" if info.starred else "")
+                    + (f"\nworkspaces: {', '.join(info.workspaces)}" if info.workspaces else ""), BASE_TIP_ROLE)
         self._fill_input(row, pr.name)  # sets the tooltip
         t = row[COL_TYPE]
         t.setText(style.job_type(info, self.type_names))

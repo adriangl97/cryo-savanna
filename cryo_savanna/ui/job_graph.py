@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Iterable
 
-from qtpy.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from qtpy.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from qtpy.QtGui import (
     QColor,
     QFont,
@@ -29,23 +30,25 @@ from qtpy.QtGui import (
     QPalette,
     QPen,
     QPolygonF,
+    QRegion,
 )
 from qtpy.QtWidgets import (
-    QCheckBox,
+    QAction,
+    QApplication,
     QGraphicsItem,
     QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsView,
-    QHBoxLayout,
     QStyleOptionGraphicsItem,
-    QToolButton,
-    QWidget,
 )
 
 from cryo_savanna.project.snapshot import JobInfo, ProjectSnapshot
 from cryo_savanna.project.summary import JobSummary, progress_lines, summary_lines
 from cryo_savanna.ui import style
-from cryo_savanna.ui.graph_layout import ARROW, GraphLayout, layout_graph
+from cryo_savanna.ui.job_drag import start_job_drag
+from cryo_savanna.ui.graph_edit import GraphEditor
+from cryo_savanna.ui.graph_layout import ARROW, GraphLayout, layout_graph, place_new
+from cryo_savanna.ui.pacing import FramePacer
 
 
 # ---------------------------------------------------------------------------- items
@@ -146,6 +149,8 @@ class JobNodeItem(QGraphicsItem):
         tip = [pr.name, pr.type_label, style.status_text(info.status, info.pending_update)]
         if info.starred:
             tip.append("starred")
+        if info.workspaces:
+            tip.append("workspaces: " + ", ".join(info.workspaces))
         if self.summary is not None:
             tip += self.summary.lines()
             if self.summary.failure:
@@ -394,9 +399,29 @@ class EdgeItem(QGraphicsPathItem):
         super().__init__()
         self.parent_job, self.child_job, self.primary, self.view = parent, child, primary, view
         self.setZValue(0)
+        self.highlighted = False
+        self._points: tuple | None = None
+        # (path, arrow) while Edit is on: drawn by the view, under the cards, so that a change of it (a drag, a
+        # highlight) draws again the strips along it, not its box (most of the view for a link between far cards)
+        self.lifted: tuple[QPainterPath, QPolygonF] | None = None
+        self.shown = True  # drawn (a secondary link: with its job selected, or All links)
+        self._tip = ""  # its tooltip, put aside while lifted (where it was, not where it is drawn)
+        self.set_points(pts, heights)
+        self.set_highlight(False)
+
+    def set_points(self, pts: list[tuple[float, float]], heights: tuple[float, float]) -> None:
+        """Draw it again between cards that moved (Edit); not if it stays as it is (each one drawn again is sent
+        over X11, and one between far cards covers much of the view)."""
+        key = (tuple(pts), tuple(heights))
+        if key == self._points:
+            return
+        self._points = key
+        self.prepareGeometryChange()
         path, self.arrow = self._path(pts, heights)
         self.setPath(path)
-        self.set_highlight(False)
+        stroker = QPainterPathStroker()
+        stroker.setWidth(8)
+        self._shape = stroker.createStroke(path)
 
     @staticmethod
     def _path(pts: list[tuple[float, float]], heights: tuple[float, float]) -> tuple[QPainterPath, QPolygonF]:
@@ -422,7 +447,7 @@ class EdgeItem(QGraphicsPathItem):
 
     def set_highlight(self, on: bool) -> None:
         self.highlighted = on
-        self.setVisible(self.primary or on or self.view.show_all_links)
+        self.shown = self.primary or on or self.view.show_all_links
         pal = self.view.palette()
         c = QColor(pal.color(QPalette.Highlight) if on else pal.color(QPalette.Text))
         if not on:
@@ -430,59 +455,80 @@ class EdgeItem(QGraphicsPathItem):
         pen = QPen(c, 2.2 if on else 1.3)
         if not self.primary:
             pen.setStyle(Qt.DashLine)
-        self.setPen(pen)
+        self._pen = pen  # not the item's own pen: setting that draws its whole box again
         self._color = c
-        stroker = QPainterPathStroker()
-        stroker.setWidth(8)
-        self._shape = stroker.createStroke(self.path())
+        if self.lifted is not None:
+            self.view.update_strips(*self.lifted)  # its strips only; the item takes it all on when dropped
+            return
+        self.setVisible(self.shown)
         self.setZValue(0.5 if on else 0)
         self.update()
 
+    def lift(self) -> None:
+        """Drawn by the view from now on (Edit): nothing changes on screen."""
+        if self.lifted is None:
+            self.lifted = (self.path(), self.arrow)
+            self._tip = self.toolTip()
+            self.setToolTip("")
+
+    def drop(self, pts: list[tuple[float, float]], heights: tuple[float, float]) -> None:
+        """An item again, between its cards where they are: its box is drawn again if it moved or changed."""
+        if self.lifted is None:
+            return
+        self.lifted = None
+        self.setToolTip(self._tip)
+        self.set_points(pts, heights)  # its box drawn again only if it moved: the view drew it as it is
+        self.setVisible(self.shown)
+        self.setZValue(0.5 if self.highlighted else 0)
+
+    def pen(self) -> QPen:
+        return QPen(self._pen)
+
     def paint(self, p: QPainter, option, widget=None) -> None:
-        p.setPen(self.pen())
+        if self.lifted is None:
+            self.draw(p, self.path(), self.arrow)
+
+    def draw(self, p: QPainter, path: QPainterPath, arrow: QPolygonF) -> None:
+        p.setPen(self._pen)
         p.setBrush(Qt.NoBrush)
-        p.drawPath(self.path())
+        p.drawPath(path)
         p.setPen(Qt.NoPen)
         p.setBrush(self._color)
-        p.drawPolygon(self.arrow)
+        p.drawPolygon(arrow)
 
 
 # ---------------------------------------------------------------------------- view
 
-class GraphControls(QWidget):
-    """Fit, zoom out / in and "All links": a row the main window puts in its filter row, shown with the tree (not
-    over the cards: whatever is over them is painted again at every step of a drag)."""
+class GraphControls(QObject):
+    """Fit, zoom out / in, All links and Edit: actions the main window puts in its toolbar, shown with the tree
+    (not over the cards: whatever is over them is painted again at every step of a drag)."""
 
     def __init__(self, view: JobGraphView):
-        super().__init__()
-        self.setObjectName("graph_controls")
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
+        super().__init__(view)
 
-        def button(text: str, tip: str, slot) -> QToolButton:
-            b = QToolButton(self)
-            b.setText(text)
-            b.setToolTip(tip)
-            b.setAutoRaise(True)
-            b.clicked.connect(slot)
-            lay.addWidget(b)
-            return b
+        def act(text: str, tip: str, slot, checkable: bool = False) -> QAction:
+            a = QAction(text, self)
+            a.setToolTip(tip)
+            a.setCheckable(checkable)
+            if checkable:
+                a.toggled.connect(slot)
+            else:
+                a.triggered.connect(lambda: slot())
+            return a
 
         keys = QKeySequence("Ctrl+0").toString(QKeySequence.NativeText)
-        self.fit = button("Fit", f"Show the whole tree ({keys})", view.fit)
-        self.zoom_out = button("−", "Zoom out (or the mouse wheel)", lambda: view.zoom_centered(1 / 1.25))
-        self.zoom_in = button("+", "Zoom in (or the mouse wheel)", lambda: view.zoom_centered(1.25))
-        lay.addSpacing(4)
-        self.all_links = QCheckBox("All links", self)
-        self.all_links.setToolTip("Also draw links to references, masks and other secondary inputs of every job\n"
-                                  "(otherwise only for the selected job)")
-        self.all_links.toggled.connect(view.set_show_all_links)
-        lay.addWidget(self.all_links)
+        self.fit = act("Fit", f"Show the whole tree ({keys})", view.fit)
+        self.zoom_out = act("−", "Zoom out (or the mouse wheel)", lambda: view.zoom_centered(1 / 1.25))
+        self.zoom_in = act("+", "Zoom in (or the mouse wheel)", lambda: view.zoom_centered(1.25))
+        self.all_links = act("All links", "Also draw links to references, masks and other secondary inputs of "
+                             "every job\n(otherwise only for the selected job)", view.set_show_all_links, True)
+        self.actions = (self.fit, self.zoom_out, self.zoom_in, self.all_links, view.editor.act_edit)
 
 
 class JobGraphView(QGraphicsView):
     job_selected = Signal(str)
+    job_activated = Signal(str)  # a card double-clicked
+    drag_started = Signal(object)  # the job dragged (to an input field of the job editor); None: dropped or given up
     context_requested = Signal(object, QPoint)  # job name (or None), global position
 
     def __init__(self, type_names: dict[str, str], parent=None):
@@ -513,6 +559,14 @@ class JobGraphView(QGraphicsView):
         self.held: dict = {}  # job -> pipeliner.Held
         self.inputs: dict[str, list[str]] = {}  # the open job editor's input jobs (set_inputs)
         self.scene().selectionChanged.connect(self._on_selection)
+        self.snapshot: ProjectSnapshot | None = None
+        self._lifted: list[EdgeItem] = []  # links drawn by the view during a drag of their cards (lift_links)
+        self.sizes: dict[str, tuple[float, float]] = {}
+        self._press: tuple[str, QPoint] | None = None  # a card pressed, and where: dragged from there (mouseMoveEvent)
+        self.editor = GraphEditor(self)  # Edit: the cards arranged by hand (ui/graph_edit.py)
+        # drags (a card, a box, the view) at most once per frame the connection has taken (ui/pacing.py); the wheel
+        # has its own pacing (wheelEvent)
+        FramePacer(self.viewport(), wheel=False)
         self.controls = GraphControls(self)
         self._wheel_factor = 1.0  # the wheel's zoom not drawn yet
         self._next_zoom = 0.0  # time.monotonic() from which the next wheel-zoom frame may be drawn
@@ -523,23 +577,32 @@ class JobGraphView(QGraphicsView):
     def set_snapshot(self, snap: ProjectSnapshot) -> None:
         # the running jobs too: their cards are taller (card_progress_lines), so the tree is laid out again when
         # a job starts or stops running
-        key = (snap.structure_key(), tuple(n for n, j in snap.jobs.items() if j.status == "Running"))
+        # and the arrangement saved (not while editing one: it is the one shown)
+        key = (snap.structure_key(), tuple(n for n, j in snap.jobs.items() if j.status == "Running"),
+               None if self.editor.editing else snap.arrangement_stamp)
+        self.snapshot = snap
         if key == self._structure:
             for name, info in snap.jobs.items():
                 self.nodes[name].set_info(info)
             return
         selected = self.selected_job()
+        kept = [c.name for c in self.selected_cards()]
         first = self._structure is None
         self._syncing = True
         scene = self.scene()
+        self._lifted = []  # (a drag goes on, with links redrawn whole: the tree changed under it)
         scene.clear()
         self.nodes.clear()
         self.edges.clear()
         self._edges_by_job.clear()
-        sizes = {name: card_size(info, self.type_names, self.fonts) for name, info in snap.jobs.items()}
+        sizes = self.sizes = {name: card_size(info, self.type_names, self.fonts) for name, info in snap.jobs.items()}
         lay = self.graph_layout = layout_graph(snap, sizes)
+        arranged = self.editor.state if self.editor.editing else (snap.arrangement or None)
+        pos = self.placed(arranged) if arranged else lay.pos
+        self.editor.adopt(pos if arranged else None)  # new jobs placed: part of the arrangement being edited
         for (a, b), mids in lay.routes.items():
-            e = EdgeItem(a, b, [lay.pos[a], *mids, lay.pos[b]], (sizes[a][1], sizes[b][1]), (a, b) in lay.primary, self)
+            e = EdgeItem(a, b, [pos[a], *([] if arranged else mids), pos[b]], (sizes[a][1], sizes[b][1]),
+                         (a, b) in lay.primary, self)
             files = [n for n in snap.jobs[b].process.inputs
                      if n in snap.pipeline.nodes and snap.pipeline.nodes[n].producer == a]
             tips = [f"{n}  ({snap.pipeline.nodes[n].type_label})" for n in files]
@@ -558,12 +621,20 @@ class JobGraphView(QGraphicsView):
             item.set_stale(self.stale.get(name))
             item.set_held(self.held.get(name))
             item.set_inputs(self.inputs.get(name, []))
-            item.setPos(*lay.pos[name])
+            item.setPos(*pos[name])
+            if self.editor.editing:
+                item.setCursor(Qt.SizeAllCursor)
             scene.addItem(item)
             self.nodes[name] = item
-        scene.setSceneRect(scene.itemsBoundingRect().adjusted(-40, -40, 40, 40))
+        self.fit_scene(exact=True)
+        if self.editor.editing:
+            self.lift_links()
         self._structure = key
         self._syncing = False
+        if self.editor.editing:  # every card selected before stays so
+            for n in kept:
+                if n in self.nodes:
+                    self.nodes[n].setSelected(True)
         if selected in self.nodes:
             self.select_job(selected)
         if first:
@@ -622,25 +693,54 @@ class JobGraphView(QGraphicsView):
             for edge in self.edges:  # the links keep a colour
                 edge.set_highlight(edge.highlighted)
 
-    def set_dimmed(self, visible: set[str] | None) -> None:
-        """Fade jobs not in ``visible`` (the tree filter); None shows everything normally."""
+    def set_dimmed(self, visible: set[str] | None, outside: set[str] = frozenset()) -> None:
+        """Fade jobs not in ``visible`` (the tree filter); None shows everything normally. ``outside``: visible jobs
+        shown only as the ancestors of the jobs of a workspace, half faded."""
+        def opacity(name: str) -> float:
+            return 1.0 if visible is None else 0.2 if name not in visible else 0.45 if name in outside else 1.0
         for name, item in self.nodes.items():
-            item.setOpacity(1.0 if visible is None or name in visible else 0.2)
+            item.setOpacity(opacity(name))
         for e in self.edges:
-            on = visible is None or (e.parent_job in visible and e.child_job in visible)
-            e.setOpacity(1.0 if on else 0.15)
+            if visible is not None and not (e.parent_job in visible and e.child_job in visible):
+                e.setOpacity(0.15)
+            else:
+                e.setOpacity(min(opacity(e.parent_job), opacity(e.child_job)))
+
+    def center_on_jobs(self, names: Iterable[str]) -> None:
+        """Centre the view on these jobs, zoomed out as far as needed (to the size fit() would take, at most) for
+        them all to be seen, never zoomed in."""
+        rects = [self.nodes[n].sceneBoundingRect() for n in names if n in self.nodes]
+        if not rects:
+            return
+        r = rects[0]
+        for x in rects[1:]:
+            r = r.united(x)
+        r = r.adjusted(-20, -20, 20, 20)
+        view = self.viewport().rect()
+        s = self.transform().m11()
+        need = min(view.width() / r.width(), view.height() / r.height()) if r.width() and r.height() else s
+        if need < s:
+            self.zoom(need / s)
+        self.centerOn(r.center())
 
     def edges_of(self, name: str) -> list[EdgeItem]:
         return self._edges_by_job.get(name, [])
 
     def selected_job(self) -> str | None:
-        sel = [i for i in self.scene().selectedItems() if isinstance(i, JobNodeItem)]
+        sel = self.selected_cards()
+        if self.editor.editing and self.editor.current in {c.name for c in sel}:
+            return self.editor.current  # several selected: the one clicked last
         return sel[0].name if sel else None
+
+    def selected_cards(self) -> list[JobNodeItem]:
+        return [i for i in self.scene().selectedItems() if isinstance(i, JobNodeItem)]
 
     def select_job(self, name: str) -> None:
         item = self.nodes.get(name)
-        if item is None or (item.isSelected() and len(self.scene().selectedItems()) == 1):
+        if item is None or (item.isSelected() and (self.editor.editing or len(self.scene().selectedItems()) == 1)):
             return
+        if self.editor.editing:
+            self.editor.current = name
         self._syncing = True
         self.scene().clearSelection()
         item.setSelected(True)
@@ -702,14 +802,211 @@ class JobGraphView(QGraphicsView):
         self._next_zoom = start + max(ZOOM_FRAME_S, 2 * took)
 
     def contextMenuEvent(self, e) -> None:
-        item = self.itemAt(e.pos())
-        while item is not None and not isinstance(item, JobNodeItem):
-            item = item.parentItem()
+        item = self.card_at(e.pos())
         self.context_requested.emit(item.name if item is not None else None, e.globalPos())
 
     def _on_selection(self) -> None:
-        if self._syncing:
+        if self._syncing or self.editor.editing:  # while editing, the editor says which job is shown
             return
         name = self.selected_job()
         if name:
             self.job_selected.emit(name)
+
+    # ------------------------------------------------------------------ Edit (ui/graph_edit.py)
+    def auto_positions(self) -> dict[str, tuple[float, float]]:
+        return dict(self.graph_layout.pos) if self.graph_layout is not None else {}
+
+    def placed(self, arranged: dict[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
+        """Every card's place in this arrangement (new jobs put below the jobs they come from)."""
+        return place_new(self.snapshot, self.sizes, arranged) if self.snapshot is not None else dict(arranged)
+
+    def card_positions(self) -> dict[str, tuple[float, float]]:
+        return {n: (i.pos().x(), i.pos().y()) for n, i in self.nodes.items()}
+
+    def card_at(self, pos: QPoint) -> JobNodeItem | None:
+        item = self.itemAt(pos)
+        while item is not None and not isinstance(item, JobNodeItem):
+            item = item.parentItem()
+        return item
+
+    def move_cards(self, positions: dict[str, tuple[float, float]]) -> None:
+        """Move these cards (a drag), and draw their links between them as they are now."""
+        for n, (x, y) in positions.items():
+            self.nodes[n].setPos(x, y)
+        self._relink({e for n in positions for e in self.edges_of(n)})
+
+    def _ends(self, e: EdgeItem, mids: list | None = None) -> tuple[list[tuple[float, float]], tuple[float, float]]:
+        a, b = self.nodes[e.parent_job], self.nodes[e.child_job]
+        return [(a.pos().x(), a.pos().y()), *(mids or []), (b.pos().x(), b.pos().y())], (a.h, b.h)
+
+    def _relink(self, edges, routes: dict | None = None) -> None:
+        """Draw these links between their cards as they are now: a lifted one by its strips, the others as items."""
+        strips = QRegion()
+        for e in edges:
+            pts, heights = self._ends(e, (routes or {}).get((e.parent_job, e.child_job)))
+            if e.lifted is None:
+                e.set_points(pts, heights)
+                continue
+            old, e.lifted = e.lifted, EdgeItem._path(pts, heights)
+            if e.shown and old[0] != e.lifted[0]:
+                strips = strips.united(self._strips(*old)).united(self._strips(*e.lifted))
+        if not strips.isEmpty():
+            self.viewport().update(strips)
+
+    def lift_links(self) -> None:
+        """Edit on: every link is drawn by the view (EdgeItem.lifted) until drop_links. Nothing is drawn again."""
+        self._lifted = list(self.edges)
+        for e in self._lifted:
+            e.lift()
+
+    def drop_links(self) -> None:
+        """Edit off: the links are items again, where their cards are now (the boxes of those that moved drawn)."""
+        lifted, self._lifted = self._lifted, []
+        for e in lifted:
+            e.drop(*self._ends(e))
+
+    def update_strips(self, path: QPainterPath, arrow: QPolygonF) -> None:
+        self.viewport().update(self._strips(path, arrow))
+
+    def _strips(self, path: QPainterPath, arrow: QPolygonF) -> QRegion:
+        """The pixels of the view a link drawn along ``path`` can cover: small boxes along it, and the arrow's."""
+        s = self.transform().m11()
+        n = max(2, min(64, int(path.length() * s / 24) + 1))  # pieces of about 24 pixels on screen
+        pts = [self.mapFromScene(path.pointAtPercent(i / n)) for i in range(n + 1)]
+        reg = QRegion(self.mapFromScene(arrow).boundingRect().adjusted(-3, -3, 3, 3))
+        for a, b in zip(pts, pts[1:]):
+            reg = reg.united(QRect(a, b).normalized().adjusted(-3, -3, 3, 3))
+        return reg
+
+    def show_arrangement(self, arranged: dict[str, tuple[float, float]] | None) -> None:
+        """Put every card where ``arranged`` has it (None: the automatic layout), with its links."""
+        lay = self.graph_layout
+        if lay is None:
+            return
+        pos = self.placed(arranged) if arranged else lay.pos
+        for n, item in self.nodes.items():
+            if n in pos:
+                item.setPos(*pos[n])
+        self._relink(self.edges, None if arranged else lay.routes)
+        self.fit_scene()
+
+    def fit_scene(self, exact: bool = False, ahead: bool = False) -> None:
+        """The scene as large as the cards (and a margin): the view can be moved over all of them, no further.
+
+        A new scene rect draws the whole view again, so after a change of the cards it only grows, and then by as
+        much again as the view shows (a drag past it is rare); ``exact`` (a new tree, drawn whole anyway) fits it.
+        ``ahead`` (Edit on): grown already by as much as the view shows, so that a card dropped past the cards
+        (most often the first one moved out) does not draw the whole view again then, in the middle of the work."""
+        scene = self.scene()
+        need = scene.itemsBoundingRect().adjusted(-40, -40, 40, 40)
+        if exact:
+            if need != scene.sceneRect():
+                scene.setSceneRect(need)
+            return
+        seen = self.mapToScene(self.viewport().rect()).boundingRect()
+        if ahead:
+            need = need.adjusted(-seen.width(), -seen.height(), seen.width(), seen.height())
+        have = scene.sceneRect()
+        if have.contains(need):
+            return
+        if not ahead:
+            need = need.adjusted(-seen.width(), -seen.height(), seen.width(), seen.height())
+        scene.setSceneRect(have.united(need))
+
+    def set_edit_mode(self, on: bool) -> None:
+        self.setDragMode(self.editor.drag_mode())
+        for item in self.nodes.values():
+            item.setCursor(Qt.SizeAllCursor) if on else item.unsetCursor()
+        if on:
+            self.lift_links()
+            self.fit_scene(ahead=True)
+            return
+        keep = self.editor.current  # back to one selected job (its links' strips drawn, still lifted)
+        self._syncing = True
+        for c in self.selected_cards():
+            if c.name != keep:
+                c.setSelected(False)
+        self._syncing = False
+        self.drop_links()
+
+    def mousePressEvent(self, e) -> None:
+        self._press = None
+        if self.editor.editing and self.editor.press(e):
+            e.accept()
+            return
+        if not self.editor.editing and e.button() == Qt.LeftButton:
+            card = self.card_at(e.pos())
+            if card is not None:
+                self._press = (card.name, e.pos())
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e) -> None:
+        if self.editor.editing and self.editor.move(e):
+            e.accept()
+            return
+        if self._press is not None and e.buttons() & Qt.LeftButton and \
+                (e.pos() - self._press[1]).manhattanLength() >= QApplication.startDragDistance():
+            self._drag(self._press[0])
+            e.accept()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        self._press = None
+        if self.editor.editing and self.editor.release(e):
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        card = None if self.editor.editing or e.button() != Qt.LeftButton else self.card_at(e.pos())
+        if card is not None:
+            e.accept()
+            self.job_activated.emit(card.name)
+            return
+        super().mouseDoubleClickEvent(e)
+
+    def _drag(self, name: str) -> None:
+        """A card dragged: the job, to an input field of the job editor (ui/job_drag.py)."""
+        self._press = None
+        grabber = self.scene().mouseGrabberItem()  # the release goes to the drag, not to the card
+        if grabber is not None:
+            grabber.ungrabMouse()
+        card = self.nodes.get(name)
+        info = card.info if card is not None else None
+        self.drag_started.emit(name)
+        try:
+            start_job_drag(self, name, style.job_label(name, info.process.alias) if info else name)
+        finally:
+            self.drag_started.emit(None)
+
+    def keyPressEvent(self, e) -> None:
+        if self.editor.editing and e.key() == Qt.Key_Space:
+            if not e.isAutoRepeat():
+                self.editor.space = True
+                self.viewport().setCursor(Qt.OpenHandCursor)
+            e.accept()
+            return
+        super().keyPressEvent(e)
+
+    def keyReleaseEvent(self, e) -> None:
+        if e.key() == Qt.Key_Space and not e.isAutoRepeat() and self.editor.space:
+            self.editor.space = False
+            self.viewport().unsetCursor()
+            e.accept()
+            return
+        super().keyReleaseEvent(e)
+
+    def drawBackground(self, p: QPainter, rect: QRectF) -> None:
+        super().drawBackground(p, rect)
+        if not self._lifted:
+            return
+        for e in sorted(self._lifted, key=lambda e: e.highlighted):  # under the cards, highlighted ones on top
+            if e.shown and e.lifted[0].controlPointRect().adjusted(-8, -8, 8, 8).intersects(rect):
+                p.setOpacity(e.opacity())
+                e.draw(p, *e.lifted)
+        p.setOpacity(1.0)
+
+    def drawForeground(self, p: QPainter, rect: QRectF) -> None:
+        super().drawForeground(p, rect)
+        self.editor.paint_overlay(p)

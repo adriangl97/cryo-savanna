@@ -168,17 +168,23 @@ class CliVariant(JobVariant):
     # -- form values -> External job.star ---------------------------------------------------
     def tool_args(self, values: dict[str, str], job_dir: str) -> list[str]:
         """The program's arguments, as written to "Additional arguments"."""
+        return self._tool_args(values, job_dir)[0]
+
+    def _tool_args(self, values: dict[str, str], job_dir: str) -> tuple[list[str], set[str]]:
+        """(the program's arguments, the paths among them it writes)."""
         out: list[str] = []
+        written: set[str] = set()
         if self.positional is not None:
             for a in self.positional.args:
                 v = values.get(a.key, "").strip()
                 if a.kind == "output":
                     v = output_path(v, "file", job_dir) or ""
+                    written.add(v)
                 if a.multi:
                     out += [_arg(t, glob=True) for t in _words(v)]  # typed as a shell list of files
                 else:
                     out.append(_arg(v))  # '' when empty, so the arguments keep their places
-            return out
+            return out, written
         for name, flag in (self.flags or {}).items():
             v = values.get(name, self.options[name].default)
             if flag.is_switch:
@@ -191,9 +197,10 @@ class CliVariant(JobVariant):
                 path = output_path(v, kind, job_dir, star_input) if kind != "suffix" or v.strip() else None
                 if path is not None:
                     out += [name, _arg(path)]
+                    written.add(path)
             elif v.strip() and (v != self.options[name].default or flag.default is None):
                 out += [name, _arg(v.strip())]
-        return out
+        return out, written
 
     def make_jobstar(self, values: dict[str, str], is_continue: bool, job_dir: str,
                      pipeline: Pipeline | None) -> JobStar:
@@ -217,18 +224,24 @@ class CliVariant(JobVariant):
         for k in self.options:
             if k.startswith("qsub_extra"):
                 o[k] = values.get(k, "")
-        args = self.tool_args(values, job_dir)
+        args, written = self._tool_args(values, job_dir)
         extra = values.get(EXTRA_ARGS, "").strip()
         o[EXTRA_ARGS] = " ".join(args + ([extra] if extra else []))
         if pipeline is not None:
-            self._fill_inputs(o, args, pipeline)
+            self._fill_inputs(o, args, pipeline, job_dir, written)
         return js
 
-    def _fill_inputs(self, o: dict[str, str], args: list[str], pipeline: Pipeline) -> None:
-        """Pipeline files among the arguments go in External's input fields (one per field)."""
+    def _fill_inputs(self, o: dict[str, str], args: list[str], pipeline: Pipeline, job_dir: str,
+                     written: set[str] | frozenset[str] = frozenset()) -> None:
+        """Pipeline files among the arguments go in External's input fields (one per field). Not what the program
+        writes, nor anything of the job's own directory: when the job is overwritten, its outputs are still nodes
+        of the pipeline (made by its last run), and as inputs they would make the job wait for files it writes."""
+        own = job_dir if job_dir.endswith("/") else job_dir + "/"
         files = []
         for t in args:
             name = _unquote(t)
+            if name in written or name.startswith(own):
+                continue
             if name in pipeline.nodes and pipeline.nodes[name].producer and name not in files:
                 files.append(name)
         free = [k for k, _ in INPUT_SLOTS]
@@ -311,6 +324,19 @@ class CliVariant(JobVariant):
             if a.kind == "output" and _JOB_DIR.match(values[a.key]):
                 values[a.key] = _JOB_DIR.sub("", values[a.key], count=1)
         return words
+
+
+def drop_own_inputs(js: JobStar, job_dir: str) -> list[str]:
+    """Clear External's input fields that name a file of the job's own directory (``job_dir``); returns the
+    fields cleared. A job cannot take its own outputs: CLI tool jobs saved before _fill_inputs left those out
+    have them, and overwritten they would wait for ever for files they write themselves."""
+    own = job_dir if job_dir.endswith("/") else job_dir + "/"
+    cleared = []
+    for k, _ in INPUT_SLOTS:
+        if (js.options.get(k) or "").strip().startswith(own):
+            js.options[k] = ""
+            cleared.append(k)
+    return cleared
 
 
 def runner_command(program: str) -> str:

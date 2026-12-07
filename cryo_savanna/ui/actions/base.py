@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from qtpy.QtWidgets import QAction, QDockWidget, QMainWindow, QMessageBox, QVBoxLayout, QWidget
+from qtpy.QtGui import QKeySequence
+from qtpy.QtWidgets import QAction, QDockWidget, QMainWindow, QMessageBox, QShortcut, QVBoxLayout, QWidget
 
 from cryo_savanna.env.relion_env import RelionEnv, RelionEnvError
 from cryo_savanna.jobdefs import external_jobs
@@ -94,6 +95,7 @@ class ActionsBase(QObject):
     select = Signal(str)  # select this job once it shows up
     message = Signal(str)  # short status message
     star = Signal(str, bool)  # star or unstar this job
+    created = Signal(object)  # [jobs] just added to the pipeline from this window (they join the workspace shown)
     editor_inputs = Signal(object)  # {job: [field labels]} the shown job editor takes inputs from ({}: none, or closed)
     runs = Signal(object)  # {job: Held}: the jobs runs still going are to run (Pipeliner.held_jobs), at each look
     stale_jobs = Signal(object)  # {job: Stale}: the finished jobs that are out of date (project/staleness.py)
@@ -128,6 +130,10 @@ class ActionsBase(QObject):
         self._look_signals.done.connect(self._on_look)
         self._look_signals.error.connect(lambda msg: self._on_look(None))
         self._looking = self._look_again = False
+        self._hung_signals = _Signals()  # runs whose relion_pipeliner lost its job (end_hung_runs)
+        self._hung_signals.done.connect(self._on_hung_ended)
+        self._hung_signals.error.connect(lambda msg: self._on_hung_ended([]))
+        self._ending_hung = False
         self.slurm: SlurmMonitor | None = None  # of the project
         self._marked_lost: set[tuple[str, str]] = set()  # (job, SLURM id) already marked (mark_lost)
         self.queue: QueueState | None = None  # from the main window's monitor
@@ -136,7 +142,7 @@ class ActionsBase(QObject):
         self._shown_inputs: dict[str, list[str]] = {}  # as last told (editor_inputs)
         self.editor.inputs_changed.connect(lambda _: self._tell_editor_inputs())
         # the forms of the External jobs made here (CLI tools, pytom, AreTomo3, tomogram masks, particle splits,
-        # MemBrain-seg, csparc2star),
+        # MemBrain-seg, csparc2star, defocus handedness),
         # built once
         self.forms = external_jobs.Forms(defs, env, self.editor.flag_source)
         self.cli, self.pytom = self.forms.cli, self.forms.pytom
@@ -144,6 +150,7 @@ class ActionsBase(QObject):
         self.particle_split = self.forms.split
         self.membrain = self.forms.membrain
         self.csparc = self.forms.csparc
+        self.hand = self.forms.hand
         warm_pytom_defaults()  # "module avail cuda", in the background: not when the first form opens
         self.editor.submit.connect(self._on_submit)
         self.editor.submit_many.connect(self._on_submit_many)
@@ -164,6 +171,9 @@ class ActionsBase(QObject):
         self.editor_window.shown.connect(lambda _: self._sync_editor_action())
         self.set_editor_place("window")
         self.editor.closed.connect(self.hide_editor)
+        # Esc closes it too, docked or in its own window (it keeps what was filled in: Ctrl+E shows it again)
+        esc = QShortcut(QKeySequence(Qt.Key_Escape), self.editor, context=Qt.WidgetWithChildrenShortcut)
+        esc.activated.connect(self.hide_editor)
         self._edits = 0  # times the editor was filled: a job started from it closes it only if still shown
         self._disk_window: DiskUsageWindow | None = None
         self.tools: list[QMainWindow] = []  # open selection windows
@@ -244,6 +254,22 @@ class ActionsBase(QObject):
                         | {r.id for r, _ in pl.stuck_runs(pipeline, held)}) if pl is not None else 0
         stale = checker.check(pipeline) if checker is not None and pipeline is not None else {}
         return ops is not None and bool(ops.trash()), stoppable, held, stale
+
+    def end_hung_runs(self) -> None:
+        """Now and then (the window's clock): end the runs whose relion_pipeliner still waits although their jobs
+        ended (Pipeliner.hung_runs), so that their GPUs and threads are free again. In the background."""
+        pl = self.pipeliner
+        if pl is None or self.readonly or self._ending_hung:
+            return
+        self._ending_hung = True
+        self._look_pool.start(_Task(pl.end_hung_runs, self._hung_signals))
+
+    def _on_hung_ended(self, ended) -> None:
+        self._ending_hung = False
+        if ended:
+            names = "; ".join(", ".join(j.rstrip("/") for j in r.jobs) for r in ended)
+            self.message.emit(f"Ended the relion_pipeliner of {names}: its jobs had ended, and it still waited")
+            self.changed.emit()
 
     def look_at_project_now(self) -> None:
         """_look_at_project, done at once (tests)."""

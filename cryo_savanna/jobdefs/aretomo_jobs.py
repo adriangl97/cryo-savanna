@@ -13,7 +13,9 @@ AreTomo3 itself is a program the runner starts (its executable, after the job's 
 
 The alignment thickness (-AlignZ) can be another for some tilt series (option tomo_align_z, which the
 Tomograms view of the job sets: ``read_align_z`` / ``save_align_z``); a continue of the job aligns again
-only the tilt series whose thickness is not the one they were aligned with.
+only the tilt series whose thickness is not the one they were aligned with. The rotation of the tilt axis by
+180° (-Cmd 4: options rotate_axis, tomo_rotate_axis) works the same way: a continue rotates (or turns back)
+only the tilt series whose rotation is not the one wanted, without aligning them again.
 """
 
 from __future__ import annotations
@@ -141,6 +143,21 @@ def align_options() -> tuple[list[OptionDef], list[Tab], dict[int, Group]]:
                "particles in (template matching): the picks land at the wrong depth when RELION extracts "
                "subtomograms."),
         _yn("flip_int", "Invert contrast?", "No", "Make the density white (-FlipInt 1)."),
+        _yn("rotate_axis", "Rotate the tilt axis by 180°?", "No", "For tilt series whose tomograms (or "
+            "subtomogram averages) have the wrong hand: AreTomo3 -Cmd 4 (AreTomo3 2.0.10 or later) turns the tilt "
+            "axis of the alignment by 180° and reconstructs again. The rotated alignment goes into "
+            "aligned_tilt_series.star (rlnTomoZRot), AreTomo3's _CTF.txt (defocus handedness 1) and the tomograms "
+            "(odd/even and further binnings too). When AreTomo3 aligns, it aligns first without a tomogram, then "
+            "rotates. To correct a job already done, set this (or the tilt series below) and continue it: only "
+            "the rotation and the reconstruction run, without aligning or estimating the CTF again. Or make a job "
+            "with 'Use the alignment of the input' on the aligned_tilt_series.star of the earlier job."),
+        _o("tomo_rotate_axis", "Rotate the tilt axis of some tilt series:", "", "Another setting for some tilt "
+           "series, as <rlnTomoName>=1 (rotate) or <rlnTomoName>=0 (do not), separated by spaces (e.g. TS_01=1 "
+           "TS_07=1); the Tomograms view sets it. When the job is continued, only the tilt series whose rotation "
+           "changed are rotated (or turned back) and reconstructed again."),
+        _yn("flip_hand", "Also flip rlnTomoHand?", "No", "Multiply rlnTomoHand (RELION's defocus handedness) by -1 "
+            "in the tilt series whose tilt axis is rotated. To measure it on the rotated alignment instead, run "
+            "'Defocus handedness (rlnTomoHand) from CTF patches' on this job's aligned_tilt_series.star."),
         _o("aretomo_args", "More AreTomo3 arguments:", "", "Added to its command line, e.g. -OutImod 1."),
         # Compute
         _o("gpu_ids", "GPUs to use:", "0", "GPU ids separated by colons, as in RELION, e.g. 0:1:2:3: one tilt series "
@@ -169,6 +186,7 @@ def align_options() -> tuple[list[OptionDef], list[Tab], dict[int, Group]]:
             Row(("do_recon",)), Row(("at_bin",), group=3), Row(("vol_z",), group=3), Row(("ext_z",), group=3),
             Row(("recon_method",), group=3), Row(("sart",), group=2), Row(("corr_ctf",), group=3),
             Row(("recon_range",), group=3), Row(("flip_vol",), group=3), Row(("flip_int",), group=3),
+            Row(("rotate_axis",), group=3), Row(("tomo_rotate_axis",), group=3), Row(("flip_hand",), group=3),
             Row(("aretomo_args",)))),
         Tab("Compute", tuple(Row((k,)) for k in ("gpu_ids", "per_gpu", "skip_done", "aretomo_exe", "cuda_module"))),
     ]
@@ -280,12 +298,20 @@ class AlignZSettings:
     """The alignment thickness (-AlignZ, tilt-series px; 0: none, AreTomo3 measures it) of the tilt series of
     an AreTomo3 job: ``job_z`` and ``per_series`` are the job's options (job.star: what a continue uses),
     ``used`` what each tilt series done was aligned with (aretomo3.star), ``measured`` the sample thickness
-    AreTomo3 found (Å). ``use_input``: the job only reconstructs (no alignment, no thickness to change)."""
+    AreTomo3 found (Å), ``axis`` the tilt axis angle of each one's alignment (°). ``use_input``: the job only reconstructs (no alignment, no thickness to change).
+    The rotation of the tilt axis by 180° (-Cmd 4) likewise: ``job_rot`` and ``rot_per_series`` the job's
+    options, ``rot_used`` whether each tilt series done is rotated; ``recon``: the job reconstructs (needed
+    to rotate)."""
     job_z: int
     per_series: dict[str, int]
     used: dict[str, int | None] = field(default_factory=dict)
     measured: dict[str, float] = field(default_factory=dict)
     use_input: bool = False
+    job_rot: bool = False
+    rot_per_series: dict[str, bool] = field(default_factory=dict)
+    rot_used: dict[str, bool] = field(default_factory=dict)
+    recon: bool = True
+    axis: dict[str, float] = field(default_factory=dict)  # the tilt axis angle of the alignment (°, AreTomo3's)
 
     def wanted(self, name: str) -> int:
         return self.per_series.get(name, self.job_z)
@@ -293,6 +319,15 @@ class AlignZSettings:
     def to_align(self, names) -> list[str]:
         """The tilt series done that a continue of the job aligns again for these settings."""
         return [n for n in names if n in self.used and self.used[n] != self.wanted(n)]
+
+    def rotation_wanted(self, name: str) -> bool:
+        return self.rot_per_series.get(name, self.job_rot)
+
+    def to_rotate(self, names) -> list[str]:
+        """The tilt series done (and not aligned again) that a continue of the job rotates, or turns back."""
+        again = set(self.to_align(names))
+        return [n for n in names if n in self.rot_used and n not in again
+                and self.rot_used[n] != self.rotation_wanted(n)]
 
 
 def _options(project_dir: Path, job: str) -> tuple[JobStar, dict[str, str], list[str]]:
@@ -313,7 +348,10 @@ def read_align_z(project_dir: Path, job: str) -> AlignZSettings:
     from cryo_savanna.project.star import read_star
     _, own, _ = _options(project_dir, job)
     out = AlignZSettings(_job_z(own), A.per_series(own, "tomo_align_z"),
-                         use_input=own.get("alignment", "") == A.ALIGN_INPUT)
+                         use_input=own.get("alignment", "") == A.ALIGN_INPUT,
+                         job_rot=own.get("rotate_axis", "No") == "Yes",
+                         rot_per_series={k: v == 1 for k, v in A.per_series(own, "tomo_rotate_axis").items()},
+                         recon=A.reconstruct(own))
     summary = Path(project_dir) / job / A.SUMMARY
     if not summary.is_file():
         return out
@@ -324,12 +362,15 @@ def read_align_z(project_dir: Path, job: str) -> AlignZSettings:
     for r in b.rows:
         row = dict(zip(b.columns, r))
         name = row[A.TOMO_NAME]
-        try:
-            out.measured[name] = float(row.get(A.COL_THICKNESS, ""))
-        except ValueError:
-            pass
+        for col, into in ((A.COL_THICKNESS, out.measured), (A.COL_AXIS, out.axis)):
+            try:
+                into[name] = float(row.get(col, ""))
+            except ValueError:
+                pass
         if row.get(A.COL_STATUS) != "done":
             continue
+        # a job of an older cryo-savanna (no such column): none rotated
+        out.rot_used[name] = row.get(A.COL_ROTATED, "") == "1"
         if not has_z:  # a job of an older cryo-savanna: aligned with the job's thickness
             out.used[name] = out.job_z
             continue
@@ -340,14 +381,20 @@ def read_align_z(project_dir: Path, job: str) -> AlignZSettings:
     return out
 
 
-def save_align_z(project_dir: Path, job: str, per_series: dict[str, int]) -> None:
+def save_align_z(project_dir: Path, job: str, per_series: dict[str, int],
+                 rotate: dict[str, bool] | None = None) -> None:
     """Writes the alignment thickness of some tilt series into the job's job.star (its option tomo_align_z),
-    for the next continue of the job: it aligns again only the tilt series whose thickness changed.
-    Thicknesses equal to the job's own are left out."""
+    and, when given, whether their tilt axis is rotated (tomo_rotate_axis), for the next continue of the job:
+    it aligns again only the tilt series whose thickness changed, and rotates (or turns back) only those whose
+    rotation changed. Values equal to the job's own are left out."""
     js, own, other = _options(project_dir, job)
     job_z = _job_z(own)
     own["tomo_align_z"] = " ".join(f"{k}={int(v)}" for k, v in sorted(per_series.items())
                                    if v is not None and int(v) >= 0 and int(v) != job_z)
+    if rotate is not None:
+        job_rot = own.get("rotate_axis", "No") == "Yes"
+        own["tomo_rotate_axis"] = " ".join(f"{k}={int(bool(v))}" for k, v in sorted(rotate.items())
+                                           if bool(v) != job_rot)
     text = encode(own, list(own))
     if other:
         text += " " + " ".join(other)

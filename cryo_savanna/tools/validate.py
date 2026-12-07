@@ -344,27 +344,30 @@ class PipelinerChecks:
         assert added and proc.returncode == 0, "job was not added after the lock was released"
         return {"relion_waited_for_lock": waited}
 
-    def _cli_job(self, values: dict[str, str]) -> str:
+    def _cli_job(self, values: dict[str, str], overwrite: str = "") -> str:
         """Add and run a relion_image_handler job of the CLI tools menu as the window does (project/pipeliner.py,
         the form from the loaded RELION's --help); wait for it to end. Returns the job's name."""
         from cryo_savanna.jobdefs.cli_tools import CliCatalog
         from cryo_savanna.jobdefs.flags import FlagSource
         variant = CliCatalog(self.defs, self.env, FlagSource()).variant("relion_image_handler")
         assert variant is not None, "no form for relion_image_handler (its --help could not be read)"
-        return self._form_job(variant, values)
+        return self._form_job(variant, values, overwrite=overwrite)
 
-    def _form_job(self, variant, values: dict[str, str], environ: dict | None = None) -> str:
+    def _form_job(self, variant, values: dict[str, str], environ: dict | None = None, overwrite: str = "") -> str:
         """Add and run a job of one of cryo-savanna's own forms (an External job with its runner) as the
-        window does; wait for it to end. Returns the job's name."""
+        window does; wait for it to end. ``overwrite``: a job to overwrite with it (Overwrite in the window).
+        Returns the job's name."""
         from cryo_savanna.project.pipeliner import Pipeliner
         p = self.pipeline()
         vals = variant.default_values(self.env) | {"do_queue": "No"} | values
-        predicted = f"External/job{p.job_counter:03d}/"
-        js = variant.make_jobstar(vals, False, predicted, p)
         pl = Pipeliner(self.proj, environ=environ if environ is not None else _clean_env())
-        job = pl.add_job(js).job
-        if job != predicted:  # as the window does: the outputs go to the job's own directory
-            variant.make_jobstar(vals, False, job, p).write(self.proj / job / "job.star")
+        if overwrite:
+            job = pl.overwrite_job(overwrite, variant.make_jobstar(vals, False, overwrite, p)).job
+        else:
+            predicted = f"External/job{p.job_counter:03d}/"
+            job = pl.add_job(variant.make_jobstar(vals, False, predicted, p)).job
+            if job != predicted:  # as the window does: the outputs go to the job's own directory
+                variant.make_jobstar(vals, False, job, p).write(self.proj / job / "job.star")
         rec = pl.run([job], sec_wait_after=1)
         deadline = time.time() + 180
         while time.time() < deadline and self.pipeline().processes[job].status in ("Scheduled", "Running"):
@@ -396,6 +399,14 @@ class PipelinerChecks:
         assert p.parents(second) == [first], f"{second} is not linked to {first}: parents {p.parents(second)}"
         assert JobStar.read(self.proj / second / "job.star").options.get("in_3dref") == out
         assert (self.proj / ".cryo-savanna/cli_runner.py").is_file(), "the runner was not copied into the project"
+        # overwritten (as from its form): its old outputs are not its inputs, and it runs again
+        again = self._cli_job({"--i": "cli_input.mrc", "--o": "flipped.mrc", "--invert_hand": "Yes"}, overwrite=first)
+        p = self.pipeline()
+        assert again == first, f"the overwrite made {again}, not {first}"
+        assert p.processes[first].status == "Succeeded", f"{first} overwritten: {p.processes[first].status}"
+        assert not any(i.startswith(first) for i in p.processes[first].inputs), \
+            f"{first} overwritten takes its own outputs: {p.processes[first].inputs}"
+        assert p.parents(second) == [first], f"{second} is not linked to {first} after the overwrite"
         return {"jobs": [first, second], "outputs_of_first": pr.outputs, "parents_of_second": p.parents(second),
                 "relion_command": next((ln for ln in note.splitlines() if "cli_runner.py" in ln), "")[-400:]}
 

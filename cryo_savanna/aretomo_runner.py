@@ -55,6 +55,19 @@ alignment thickness (-AlignZ) is not the one they were aligned with: the job's "
 that of the tilt series in "Alignment thickness of some tilt series" (<rlnTomoName>=<px> ..., which
 cryo-savanna's Tomograms view sets). aretomo3.star keeps the thickness each tilt series was aligned with.
 
+"Rotate the tilt axis by 180°?" (and "Rotate the tilt axis of some tilt series": <rlnTomoName>=1 or =0, which
+the Tomograms view sets too) runs AreTomo3 -Cmd 4 (AreTomo3 2.0.10 or later), for tilt series whose
+tomograms have the wrong hand: it reads an .aln and a _CTF.txt from the folder of the stack, turns the tilt
+axis by 180°, writes them into aretomo/<name>/ (the CTF with defocus handedness 1) and reconstructs. With
+"Align with AreTomo3" AreTomo3 first aligns without a tomogram (-Cmd 1 -VolZ 0); its alignment and CTF are
+kept as inputs/<name>/<name>_Cmd1.aln and _Cmd1_CTF.txt, against which the job tells whether the alignment in
+aretomo/<name>/ is rotated. A continue of a job done does only what changed: -Cmd 4 on the tilt series whose
+rotation is not the one wanted (no alignment or CTF estimation again; a second -Cmd 4 turns the axis back).
+With "Use the alignment of the input" the job runs -Cmd 4 instead of -Cmd 2 for those tilt series (e.g. on
+the aligned_tilt_series.star of an earlier AreTomo3 job), and also writes aligned_tilt_series.star. The
+rotated alignment goes into the tilt series' STAR files (rlnTomoZRot) and, with "Also flip rlnTomoHand?",
+their rlnTomoHand is multiplied by -1. aretomo3.star says which tilt series are rotated.
+
 Like every External job it writes RELION_JOB_EXIT_SUCCESS / _FAILURE / _ABORTED and, before success,
 RELION_OUTPUT_NODES.star. RELION_JOB_ABORT_NOW and SIGTERM/SIGINT/SIGHUP (scancel) stop AreTomo3.
 """
@@ -97,6 +110,8 @@ COL_ALN, COL_TOMOGRAM, COL_TILTS, COL_DARK = P + "Alignment", P + "Tomogram", P 
 COL_AXIS, COL_THICKNESS, COL_ALPHA, COL_BETA = P + "TiltAxis", P + "ThicknessAngst", P + "AlphaOffset", P + "BetaOffset"
 COL_CTF_RES = P + "CtfMaxResolution"
 COL_ALIGN_Z = P + "AlignZ"  # the -AlignZ a tilt series was aligned with (0: none, AreTomo3 measured it)
+COL_ROTATED = P + "TiltAxisRotated"  # 1: the tilt axis of the alignment turned by 180° (-Cmd 4), 0: not
+HAND = "rlnTomoHand"
 GEN_TS_FILE, GEN_ALN_MODE = P + "TiltSeriesFile", P + "AlignmentMode"  # data_general of aretomo3.star
 TOMO_NAME, TS_STAR = "rlnTomoName", "rlnTomoTiltSeriesStarFile"
 ALIGN_COLS = ("rlnTomoXTilt", "rlnTomoYTilt", "rlnTomoZRot", "rlnTomoXShiftAngst", "rlnTomoYShiftAngst")
@@ -422,6 +437,7 @@ def _paths(job_dir, name):
             "even": os.path.join(inp, name + "_EVN.mrc"), "odd": os.path.join(inp, name + "_ODD.mrc"),
             "tlt": os.path.join(inp, name + "_TLT.txt"), "in_aln": os.path.join(inp, name + ".aln"),
             "in_ctf": os.path.join(inp, name + "_CTF.txt"), "aln": os.path.join(out, name + ".aln"),
+            "ref_aln": os.path.join(inp, name + "_Cmd1.aln"), "ref_ctf": os.path.join(inp, name + "_Cmd1_CTF.txt"),
             "ctf": os.path.join(out, name + "_CTF.txt"), "vol": os.path.join(out, name + "_Vol.mrc"),
             "vol_even": os.path.join(out, name + "_EVN_Vol.mrc"), "vol_odd": os.path.join(out, name + "_ODD_Vol.mrc"),
             "star": os.path.join(job_dir, TS_DIR, name + ".star"), "spec": os.path.join(inp, "stacks.json"),
@@ -562,6 +578,54 @@ def previous_align_z(job_dir):
     return out
 
 
+def rotate_axis(opts, name=None):
+    """Whether the tilt axis of a tilt series is to be turned by 180° (-Cmd 4): its own setting
+    (tomo_rotate_axis), else the job's (rotate_axis)."""
+    own = per_series(opts, "tomo_rotate_axis", "Rotate the tilt axis of some tilt series")
+    for k, v in own.items():
+        if v > 1:
+            raise Usage("Rotate the tilt axis of some tilt series: %s=%d, not 1 (rotate) or 0 (not)" % (k, v))
+    if name in own:
+        return own[name] == 1
+    return yes(opts, "rotate_axis")
+
+
+def _axis_turned(aln, ref):
+    """Whether the tilt axis of the .aln ``aln`` is that of the .aln ``ref`` turned by 180° (False when
+    either is missing)."""
+    if not (os.path.isfile(aln) and os.path.isfile(ref)):
+        return False
+    ref_rot = dict((r["sec"], r["rot"]) for r in read_aln(ref)["rows"])
+    diffs = [abs((r["rot"] - ref_rot[r["sec"]] + 180.0) % 360.0 - 180.0)
+             for r in read_aln(aln)["rows"] if r["sec"] in ref_rot]
+    return bool(diffs) and statistics.mean(diffs) > 90.0
+
+
+def axis_rotated(ts, opts):
+    """Whether the alignment in aretomo/<name>/ is rotated by -Cmd 4: against the input's alignment
+    (inputs/<name>/<name>.aln) when the job reconstructs with it, else against AreTomo3's own (-Cmd 1,
+    kept as inputs/<name>/<name>_Cmd1.aln)."""
+    p = ts["paths"]
+    return _axis_turned(p["aln"], p["in_aln"] if text(opts, "alignment") == ALIGN_INPUT else p["ref_aln"])
+
+
+def _copy(src, dst, what=None):
+    """src to dst (atomically); a missing src: an error, or nothing when ``what`` is None."""
+    if not os.path.isfile(src):
+        if what is None:
+            return
+        raise Usage("%s not found: %s" % (what, src))
+    tmp = "%s.%d.tmp" % (dst, os.getpid())
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dst)
+
+
+def _remove(*paths):
+    for f in paths:
+        if os.path.exists(f):
+            os.remove(f)
+
+
 def _pair_words(opts, key, what, count=2, kind=float):
     w = words(opts, key)
     if not w:
@@ -581,15 +645,23 @@ def binnings(opts):
     return b
 
 
-def aretomo_command(opts, ts, gpu):
-    """The AreTomo3 command line for one tilt series."""
+def aretomo_command(opts, ts, gpu, step=None):
+    """The AreTomo3 command line for one tilt series. ``step``: "1" (align; and reconstruct, unless the tilt
+    axis is rotated afterwards), "2" (reconstruct with the input's alignment) or "4" (turn the tilt axis of
+    the .aln beside the stack by 180° and reconstruct); default: 2 when the job uses the input's alignment,
+    else 1."""
     p = ts["paths"]
     use_input = text(opts, "alignment") == ALIGN_INPUT
+    step = step or ("2" if use_input else "1")
     cmd = words(opts, "aretomo_exe") or ["AreTomo3"]
-    cmd += ["-InPrefix", p["stack"], "-InSuffix", ".mrc", "-OutDir", p["out"] + "/", "-Cmd", "2" if use_input else "1",
+    cmd += ["-InPrefix", p["stack"], "-InSuffix", ".mrc", "-OutDir", p["out"] + "/", "-Cmd", step,
             "-Gpu", str(gpu), "-PixSize", num(round(ts["angpix"], 5)), "-kV", str(int(round(ts["kv"]))),
             "-Cs", num(ts["cs"]), "-AmpContrast", num(ts["ac"]), "-SplitSum", "1" if ts["halves"] else "0"]
-    if not use_input:
+    if step == "4" and not use_input:  # the tilt-angle offset, for the levelling of the tomogram (-TiltCor 1)
+        tc = TILTCOR.get(text(opts, "tilt_cor"), "0")
+        offset = number(opts, "tilt_offset", what="Tilt angle offset")
+        cmd += ["-TiltCor", tc] + ([num(offset)] if offset is not None and tc != "-1" else [])
+    if step == "1":
         mode = text(opts, "tilt_axis_mode") or AXIS_REFINE
         if mode != AXIS_SEARCH:
             if ts["axis"] is None:
@@ -613,7 +685,8 @@ def aretomo_command(opts, ts, gpu):
         phase = _pair_words(opts, "ext_phase", "Phase shift and search range", 2)
         if phase:
             cmd += ["-ExtPhase"] + phase
-    if not reconstruct(opts):  # alignment only: -VolZ 0, no tomogram
+    if not reconstruct(opts) or (step == "1" and rotate_axis(opts, ts["name"])):
+        # alignment only: -VolZ 0, no tomogram (the rotation, -Cmd 4, reconstructs it)
         cmd += ["-VolZ", "0", "-AtBin"] + binnings(opts)
         _check_lengths(ts)
         return cmd + words(opts, "aretomo_args")
@@ -654,7 +727,7 @@ def collect(ts, opts):
     use_input = text(opts, "alignment") == ALIGN_INPUT
     cols = list(ts["columns"])
     info = {}
-    if use_input:
+    if use_input and not ts.get("rotated"):
         kept = [dict(t) for t in tilts]
         info.update({"aln": _rel(p["in_aln"]), "dark": 0})
         aln = read_aln(p["in_aln"])
@@ -681,8 +754,10 @@ def collect(ts, opts):
         info.update({"aln": _rel(p["aln"]), "dark": len(tilts) - len(kept)})
         if info["dark"]:
             say("%s: %d dark tilt(s) left out: %s" % (ts["name"], info["dark"], " ".join(
-                "%.1f" % _f(t, "rlnTomoNominalStageTiltAngle") for i, t in enumerate(tilts) if i not in sections)))
-        _ctf_into(ts, opts, kept, sections, cols, aln, info)
+                "%.1f" % (_f(t, "rlnTomoNominalStageTiltAngle") or _f(t, "rlnTomoYTilt") or 0.0)
+                for i, t in enumerate(tilts) if i not in sections)))
+        if not use_input:  # with the input's alignment, its CTF values stay
+            _ctf_into(ts, opts, kept, sections, cols, aln, info)
     info["axis"] = statistics.mean(r["rot"] for r in aln["rows"]) if aln["rows"] else None
     thick = _header_number(aln, "Thickness")
     info["thickness"] = thick * px if thick else None
@@ -752,10 +827,18 @@ def remove_stacks(ts):
 
 # ---------------------------------------------------------------------------- the job's tables
 
+def writes_aligned(job_dir, opts, rows):
+    """Whether the job writes aligned_tilt_series.star: when AreTomo3 aligns, or the job rotates the tilt
+    axis of the input's alignment (or did so before: the file is kept up to date)."""
+    if text(opts, "alignment") != ALIGN_INPUT:
+        return True
+    return any(rotate_axis(opts, r[TOMO_NAME]) for r in rows) or os.path.isfile(os.path.join(job_dir, ALIGNED))
+
+
 def write_tables(job_dir, opts, columns, rows, state):
     """aretomo3.star (every tilt series), aligned_tilt_series.star and tomograms.star (those done)."""
     extra = [COL_STATUS, COL_SECONDS, COL_LOG, COL_ALN, COL_TOMOGRAM, COL_TILTS, COL_DARK, COL_AXIS,
-             COL_THICKNESS, COL_ALPHA, COL_BETA, COL_CTF_RES, COL_ALIGN_Z]
+             COL_THICKNESS, COL_ALPHA, COL_BETA, COL_CTF_RES, COL_ALIGN_Z, COL_ROTATED]
     summary_cols = [TOMO_NAME] + extra
     table = []
     for r in rows:
@@ -767,7 +850,8 @@ def write_tables(job_dir, opts, columns, rows, state):
         table.append([r[TOMO_NAME], s["status"], "%.0f" % s.get("seconds", 0), s["log"], i.get("aln", ""),
                       s.get("tomo", {}).get("rlnTomoReconstructedTomogram", ""), i.get("tilts", ""), i.get("dark", ""),
                       v(i.get("axis")), v(i.get("thickness"), "%.1f"), v(i.get("alpha")), v(i.get("beta")),
-                      v(i.get("ctf_res")), v(s.get("align_z"), "%d")])
+                      v(i.get("ctf_res")), v(s.get("align_z"), "%d"),
+                      "" if s.get("rotated") is None else ("1" if s["rotated"] else "0")])
     general = {GEN_TS_FILE: text(opts, "in_tiltseries"), GEN_ALN_MODE: text(opts, "alignment") or ALIGN_ARETOMO}
     C.write_star(os.path.join(job_dir, SUMMARY), [("general", general, None, None), ("global", None, summary_cols, table)])
 
@@ -776,7 +860,7 @@ def write_tables(job_dir, opts, columns, rows, state):
     for c in ("rlnTomoTiltSeriesPixelSize",):
         if c not in base:
             base.append(c)
-    use_input = text(opts, "alignment") == ALIGN_INPUT
+    flip_hand = yes(opts, "flip_hand")
 
     def rows_of(cols, add):
         out = []
@@ -787,11 +871,13 @@ def write_tables(job_dir, opts, columns, rows, state):
             vals["rlnTomoTiltSeriesPixelSize"] = s.get("tomo", {}).get("rlnTomoTiltSeriesPixelSize",
                                                                        vals.get("rlnTomoTiltSeriesPixelSize", ""))
             vals[COL_ALN] = s.get("info", {}).get("aln", "")
+            if flip_hand and s.get("rotated") and _f(vals, HAND) is not None:
+                vals[HAND] = num(-_f(vals, HAND))
             if add:
                 vals.update(s.get("tomo", {}))
             out.append([vals.get(c, "") for c in cols])
         return out
-    if not use_input:
+    if writes_aligned(job_dir, opts, rows):
         cols = base + [COL_ALN]
         C.write_star(os.path.join(job_dir, ALIGNED), [("global", None, cols, rows_of(cols, False))])
     if not reconstruct(opts):
@@ -847,6 +933,14 @@ def run_align(sup, job_dir, threads, opts):
     if use_input and not recon:
         raise Usage("'Use the alignment of the input' only reconstructs: set 'Reconstruct tomograms?' to Yes, or "
                     "align with AreTomo3")
+    rotated = [r[TOMO_NAME] for r in rows if rotate_axis(opts, r[TOMO_NAME])]
+    if rotated and not recon:
+        raise Usage("rotating the tilt axis (-Cmd 4) reconstructs the tomograms: set 'Reconstruct tomograms?' to "
+                    "Yes (tilt series to rotate: %s)" % " ".join(rotated))
+    if rotated:
+        say("tilt axis rotated by 180° (-Cmd 4, AreTomo3 2.0.10 or later): %s" % " ".join(rotated))
+        if yes(opts, "flip_hand") and HAND not in columns:
+            say("WARNING: no %s in %s: there is no defocus handedness to flip" % (HAND, star))
     # the -AlignZ each tilt series was aligned with; for a job of an older cryo-savanna (no such column),
     # the job's own: only those given another one since are aligned again
     before = previous_align_z(job_dir)
@@ -856,14 +950,41 @@ def run_align(sup, job_dir, threads, opts):
         name = ts["name"]
         series[name] = ts
         p = ts["paths"]
+        rotate = rotate_axis(opts, name)
         aretomo_command(opts, ts, 0)  # checks the options
+        if rotate:
+            aretomo_command(opts, ts, 0, "4")
         used = before.get(name) if before is not None else align_z(opts)
-        state[name] = {"status": "pending", "log": _rel(p["log"]), "star": p["star"], "align_z": used}
-        if yes(opts, "skip_done") and (os.path.isfile(p["vol"]) or not recon) and (use_input or os.path.isfile(p["aln"])):
+        # step "all": everything the job does for a tilt series; "rotate": only -Cmd 4 on its alignment
+        state[name] = {"status": "pending", "log": _rel(p["log"]), "star": p["star"], "align_z": used,
+                       "step": "all"}
+        has_vol = os.path.isfile(p["vol"]) or not recon
+        # aligned by -Cmd 1 but not rotated yet (-Cmd 4 failed or was stopped): only -Cmd 4 again
+        to_rotate = not use_input and rotate and os.path.isfile(p["ref_aln"])
+        if yes(opts, "skip_done") and (has_vol or to_rotate) and (use_input or os.path.isfile(p["aln"])):
             want = align_z(opts, name)
             if not use_input and used != want:
                 say("%s: alignment thickness %s, aligned with %s: aligning it again"
                     % (name, want or "measured", "unknown" if used is None else used or "measured"))
+                continue
+            try:
+                turned = axis_rotated(ts, opts)
+            except (OSError, ValueError, IndexError) as e:
+                say("%s: done before, but its alignment cannot be read (%s): running it again" % (name, e))
+                continue
+            state[name]["rotated"] = ts["rotated"] = turned
+            if not has_vol:
+                say("%s: aligned, but not rotated and reconstructed: rotating it (-Cmd 4) and reconstructing it, "
+                    "without aligning it again" % name)
+                state[name]["step"] = "rotate"
+                continue
+            if turned != rotate:
+                say("%s: tilt axis %s, wanted %s: %s" % (
+                    name, "rotated by 180°" if turned else "as aligned", "rotated" if rotate else "as aligned",
+                    "reconstructing it again" if use_input else "rotating it (-Cmd 4) and reconstructing it, "
+                    "without aligning it again"))
+                if not use_input:
+                    state[name]["step"] = "rotate"
                 continue
             try:
                 state[name].update({"info": collect(ts, opts), "tomo": tomogram_values(ts, opts) if recon else {},
@@ -883,28 +1004,69 @@ def run_align(sup, job_dir, threads, opts):
         def factory(gpu):
             def gen():
                 ts, s = series[name], state[name]
-                s["status"], s["align_z"], t0 = "running", None, time.time()
+                p, rotate, step = ts["paths"], rotate_axis(opts, name), s["step"]
+                s["status"], s["rotated"], t0 = "running", None, time.time()
+                if step == "all":
+                    s["align_z"] = None
                 write_tables(job_dir, opts, columns, rows, state)
                 write_inputs(ts, opts)
                 for note in ts["notes"]:
                     say("%s: %s" % (name, note))
-                rc = yield [sys.executable, os.path.abspath(__file__), STACK, ts["paths"]["spec"]], s["log"]
+                rc = yield [sys.executable, os.path.abspath(__file__), STACK, p["spec"]], s["log"]
                 if rc != 0:
                     C._show_tail(s["log"])
                     raise Usage("%s: making the tilt-series stack failed (log: %s)" % (name, s["log"]))
-                say("%s: AreTomo3 on GPU %s" % (name, gpu))
-                rc = yield aretomo_command(opts, ts, gpu), s["log"]
+
+                def aretomo(what, cmd_step=None):
+                    say("%s: AreTomo3 on GPU %s%s" % (name, gpu, what))
+                    rc = yield aretomo_command(opts, ts, gpu, cmd_step), s["log"]
+                    if rc != 0:
+                        C._show_tail(s["log"])
+                        raise Usage("%s: AreTomo3 exited with %s (log: %s)" % (name, rc, s["log"]))
+
+                # an earlier tomogram goes first: one left beside a new alignment (AreTomo3 stopped in between)
+                # would count as done
+                _remove(p["vol"], p["vol_even"], p["vol_odd"])
+                if use_input:
+                    _remove(p["aln"])  # a rotated alignment of an earlier run
+                    yield from aretomo(", rotating the tilt axis (-Cmd 4)" if rotate else "",
+                                       "4" if rotate else "2")
+                else:
+                    if step == "all":
+                        _remove(p["in_aln"], p["in_ctf"], p["ref_aln"], p["ref_ctf"])
+                        yield from aretomo(", aligning (-Cmd 1)" if rotate else "", "1")
+                        s["align_z"] = align_z(opts, name)
+                    if step == "all" or not os.path.isfile(p["ref_aln"]):
+                        # AreTomo3's own alignment and CTF, for -Cmd 4 and to tell a rotated alignment (a tilt
+                        # series done before this cryo-savanna kept them is not rotated)
+                        _copy(p["aln"], p["ref_aln"])
+                        _copy(p["ctf"], p["ref_ctf"])
+                    if step == "rotate" or rotate:
+                        # -Cmd 4 reads the .aln and _CTF.txt beside the stack: AreTomo3's own to rotate the axis,
+                        # the rotated ones to turn it back
+                        src = ("ref_aln", "ref_ctf") if rotate else ("aln", "ctf")
+                        _copy(p[src[0]], p["in_aln"], "AreTomo3's alignment, to rotate,")
+                        _copy(p[src[1]], p["in_ctf"], "AreTomo3's CTF (_CTF.txt), which -Cmd 4 needs,")
+                        yield from aretomo(", rotating the tilt axis (-Cmd 4)" if rotate else
+                                           ", turning the tilt axis back (-Cmd 4)", "4")
+                        _remove(p["in_aln"], p["in_ctf"])
                 s["seconds"] = time.time() - t0
-                if rc != 0:
+                try:
+                    turned = axis_rotated(ts, opts)
+                except (OSError, ValueError, IndexError) as e:
+                    raise Usage("%s: AreTomo3's alignment cannot be read: %s" % (name, e))
+                if turned != rotate:
                     C._show_tail(s["log"])
-                    raise Usage("%s: AreTomo3 exited with %s (log: %s)" % (name, rc, s["log"]))
+                    raise Usage("%s: AreTomo3 -Cmd 4 did not %s the tilt axis of %s by 180° (AreTomo3 2.0.10 or "
+                                "later is needed; log: %s)" % (name, "rotate" if rotate else "turn back",
+                                                               p["aln"], s["log"]))
+                s["rotated"] = ts["rotated"] = turned
                 try:
                     s["info"] = collect(ts, opts)
                     s["tomo"] = tomogram_values(ts, opts) if recon else {}
                 except Usage:
                     C._show_tail(s["log"])
                     raise
-                s["align_z"] = None if use_input else align_z(opts, name)
                 if not yes(opts, "keep_stacks"):
                     remove_stacks(ts)
                 return True
@@ -932,7 +1094,7 @@ def run_align(sup, job_dir, threads, opts):
     nodes = [(os.path.join(job_dir, SUMMARY), NODE_SUMMARY)]
     if recon:
         nodes.insert(0, (os.path.join(job_dir, TOMOGRAMS), NODE_TOMOGRAMS))
-    if not use_input:
+    if writes_aligned(job_dir, opts, rows):
         nodes.insert(0, (os.path.join(job_dir, ALIGNED), NODE_ALIGNED))
     return nodes
 
