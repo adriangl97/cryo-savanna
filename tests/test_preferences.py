@@ -101,20 +101,21 @@ def test_theme_preference(qtbot, tmp_path, spa_project, monkeypatch):
 
 
 
-def test_job_editor_opens_in_its_own_window_or_docked(qtbot, tmp_path, spa_project, monkeypatch):
+def test_job_editor_opens_docked_or_in_its_own_window(qtbot, tmp_path, spa_project, monkeypatch):
     s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
     w = make(qtbot, spa_project, s)
     w.load_now()
     a = w.actions
-    assert P.setting(s, "editor") == "window"  # the default
+    assert P.setting(s, "editor") == "docked"  # the default
+    assert not a.editor_shown()  # only while a job is made, cloned, continued…
     w.select_job("Class3D/job009/")
     a.clone_job()
-    assert a.editor.window() is a.editor_window and a.editor_window.isWindow()
-    assert a.editor_shown() and w.act_editor.isChecked() and a.dock.isHidden()
+    assert a.editor.window() is w and a.dock.widget() is a.editor
+    assert a.editor_shown() and w.act_editor.isChecked() and a.editor_window.isHidden()
     a.editor.closed.emit()  # its Close button
     assert not a.editor_shown() and not w.act_editor.isChecked()
     w.act_editor.trigger()
-    assert a.editor_window.isVisible()
+    assert not a.dock.isHidden()
 
     def choose(place):
         def fake_exec(dlg):
@@ -124,17 +125,30 @@ def test_job_editor_opens_in_its_own_window_or_docked(qtbot, tmp_path, spa_proje
         monkeypatch.setattr(P.PreferencesDialog, "exec", fake_exec)
         w.show_preferences()
 
-    choose("docked")  # the open editor moves into the main window
-    assert P.setting(s, "editor") == "docked"
-    assert a.editor.window() is w and a.dock.widget() is a.editor
-    assert a.editor_shown() and a.editor_window.isHidden() and w.act_editor.isChecked()
+    choose("window")  # the open editor moves to its own window
+    assert P.setting(s, "editor") == "window"
+    assert a.editor.window() is a.editor_window and a.editor_window.isWindow()
+    assert a.editor_shown() and a.dock.isHidden() and w.act_editor.isChecked()
     w.act_editor.trigger()
-    assert a.dock.isHidden() and not w.act_editor.isChecked()
+    assert a.editor_window.isHidden() and not w.act_editor.isChecked()
     w2 = make(qtbot, spa_project, s)  # and at the next start
-    assert w2.actions.editor_place == "docked" and not w2.actions.editor_shown()
-    choose("window")
-    assert a.editor.window() is a.editor_window and not a.editor_shown()
+    assert w2.actions.editor_place == "window" and not w2.actions.editor_shown()
+    choose("docked")
+    assert a.editor.window() is w and not a.editor_shown()
     s.setValue("editor", "floating")  # not a choice
+    assert P.setting(s, "editor") == "docked"
+
+
+def test_changed_defaults_are_reset_once(tmp_path):
+    """The job editor was in its own window by default, and every OK in the preferences saved that: it is docked
+    again once; chosen after that, it stays."""
+    s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+    s.setValue("editor", "window")
+    s.setValue("theme", "dark")
+    P.reset_changed_defaults(s)
+    assert P.setting(s, "editor") == "docked" and P.setting(s, "theme") == "dark"
+    s.setValue("editor", "window")
+    P.reset_changed_defaults(s)
     assert P.setting(s, "editor") == "window"
 
 
@@ -370,10 +384,13 @@ def test_slow_work_runs_in_a_thread_with_the_window_alive(qtbot):
     import threading
     import time
 
-    from qtpy.QtCore import QTimer
-    from qtpy.QtWidgets import QWidget
+    from qtpy.QtCore import QEvent, QTimer
+    from qtpy.QtWidgets import QApplication, QWidget
 
     from cryo_savanna.ui.busy import run_busy, when_done
+    # widgets earlier tests let go (deleteLater) are deleted by the next event loop, here run_busy's: done now, so
+    # that loop's ticks count only what it does
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     main = threading.get_ident()
     ticks = []
     timer = QTimer()

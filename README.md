@@ -63,7 +63,10 @@ and can be used interchangeably, even at the same time, on the same project.
 - Tilt series, tomograms and the particles picked in them.
 - A Files tab for every job: STAR files as sortable tables with column plots, and MRC images,
   stacks and volumes.
-- Any viewer can be opened in its own window (⧉ or Ctrl+Shift+P).
+- Double-click a job for its overview, options, results and logs in a window of its own, one per job
+  (or docked on the right: Preferences). Any viewer can be opened in its own window (⧉ or Ctrl+Shift+P).
+- Drag a job from the list or the tree onto an input field of the docked job editor to fill it with that
+  job's output.
 
 **Running jobs**
 
@@ -191,7 +194,7 @@ Right-click a job in the list or the tree for its menu.
 | Ctrl+2 | Tree | Del | Delete |
 | Ctrl+0 | Fit tree | Ctrl+E | Job editor |
 | Ctrl+Shift+P | Viewer in its own window | Ctrl+, | Preferences |
-| Ctrl+B | Star / unstar the job | | |
+| Ctrl+B | Star / unstar the job | Ctrl+Return | Job in its own window |
 
 Help → Keyboard shortcuts (F1) lists them all.
 

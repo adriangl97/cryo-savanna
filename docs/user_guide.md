@@ -72,10 +72,13 @@ sent, so a slow connection stays usable.
   layout. **Done** saves the arrangement for the project (`.cryo-savanna/layout.json`, for everyone who
   opens it; with `--readonly`, for the session only); **Cancel** discards the changes; turning Edit off
   asks which. One arrangement serves every workspace.
-- **Right, top: the selected job.** Overview (status, results, inputs and outputs with links to the
-  jobs that made or used them, SLURM history), Options (the job's settings, changed ones in bold),
-  then its results (below). ⧉ or Ctrl+Shift+P opens a result in its own window.
-- **Right, bottom: logs.** run.out, run.err, note.txt, following the running job.
+- **A job's window: double-click the job** in the list or the tree (or select it and press Ctrl+Return). At the top: Overview (status, results, inputs and outputs with
+  links to the jobs that made or used them, SLURM history; a link opens that job's window), Options (the
+  job's settings, changed ones in bold), then its results (below). ⧉ or Ctrl+Shift+P opens a result in a
+  window of its own. At the bottom: its logs, run.out, run.err, note.txt, following the running job. The
+  windows close when another project is opened.
+  To have them on the right of the main window instead, following the selected job, as before: Preferences →
+  Job overview and results.
 - **Status bar:** job counts, when the project was last read, SLURM queue counts.
 
 The window follows the project: jobs started from RELION's GUI or a script show up within the
@@ -87,9 +90,15 @@ polling interval (Preferences, or `--poll`), and views of running jobs read new 
   (see Additional external jobs below) and RELION's command-line tools (see CLI tools below). Type in its search
   field to narrow the list (command-line tools too); Enter starts the first match. "Recent" at the top lists
   the job types started last (kept for every project). The job
-  editor (Ctrl+E) opens in its own window (or docked in the main window: Preferences → Job editor;
-  an open editor moves at once), and closes once the job it runs has started. It has RELION's tabs and options, with its help below; changed options are marked,
+  editor (Ctrl+E) opens docked on the right of the main window (or in its own window: Preferences → Job
+  editor; an open editor moves at once), only while a job is made, cloned, continued or overwritten: it
+  closes once the job it runs has started, and Close, Esc or the dock's ✕ hide it (Ctrl+E shows it again,
+  as it was filled in). The dock can be dragged to another side or floated. It has RELION's tabs and options, with its help below; changed options are marked,
   "Defaults" resets them. New jobs start from the settings last used in this project, like RELION.
+- **Drag a job onto an input field** of the job editor, from the list or the tree, to fill it with that job's
+  output. While you drag, the fields the job has an output for are tinted. The field takes the output of
+  its type (an input node), the output file its pattern takes (a file), or the job's directory (a folder);
+  when several fit (the four maps of a 3D classification), a menu lets you choose one.
 - While the job editor is open, the jobs its inputs come from are marked: a tinted row in bold in the
   List, a magenta frame in the Tree with a badge naming the field ("⇢ Reference map"). An input counts
   when its field is in use (not greyed out) and names an output of a job, or a file in a job's directory
@@ -746,7 +755,13 @@ it on some desktops.
 
 ### Where the job editor opens
 
-Its own window, the default, or docked in the main window.
+Docked in the main window, the default, or its own window. (Its default was its own window: a value
+saved before is set back to docked once.)
+
+### Job overview and results
+
+A window of its own for each job double-clicked, the default, or docked on the right of the main window
+for the selected job (with its logs below), as before.
 
 ### Polling interval
 

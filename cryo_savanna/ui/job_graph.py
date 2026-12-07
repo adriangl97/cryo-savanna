@@ -34,6 +34,7 @@ from qtpy.QtGui import (
 )
 from qtpy.QtWidgets import (
     QAction,
+    QApplication,
     QGraphicsItem,
     QGraphicsPathItem,
     QGraphicsScene,
@@ -44,6 +45,7 @@ from qtpy.QtWidgets import (
 from cryo_savanna.project.snapshot import JobInfo, ProjectSnapshot
 from cryo_savanna.project.summary import JobSummary, progress_lines, summary_lines
 from cryo_savanna.ui import style
+from cryo_savanna.ui.job_drag import start_job_drag
 from cryo_savanna.ui.graph_edit import GraphEditor
 from cryo_savanna.ui.graph_layout import ARROW, GraphLayout, layout_graph, place_new
 from cryo_savanna.ui.pacing import FramePacer
@@ -525,6 +527,8 @@ class GraphControls(QObject):
 
 class JobGraphView(QGraphicsView):
     job_selected = Signal(str)
+    job_activated = Signal(str)  # a card double-clicked
+    drag_started = Signal(object)  # the job dragged (to an input field of the job editor); None: dropped or given up
     context_requested = Signal(object, QPoint)  # job name (or None), global position
 
     def __init__(self, type_names: dict[str, str], parent=None):
@@ -558,6 +562,7 @@ class JobGraphView(QGraphicsView):
         self.snapshot: ProjectSnapshot | None = None
         self._lifted: list[EdgeItem] = []  # links drawn by the view during a drag of their cards (lift_links)
         self.sizes: dict[str, tuple[float, float]] = {}
+        self._press: tuple[str, QPoint] | None = None  # a card pressed, and where: dragged from there (mouseMoveEvent)
         self.editor = GraphEditor(self)  # Edit: the cards arranged by hand (ui/graph_edit.py)
         # drags (a card, a box, the view) at most once per frame the connection has taken (ui/pacing.py); the wheel
         # has its own pacing (wheelEvent)
@@ -797,9 +802,7 @@ class JobGraphView(QGraphicsView):
         self._next_zoom = start + max(ZOOM_FRAME_S, 2 * took)
 
     def contextMenuEvent(self, e) -> None:
-        item = self.itemAt(e.pos())
-        while item is not None and not isinstance(item, JobNodeItem):
-            item = item.parentItem()
+        item = self.card_at(e.pos())
         self.context_requested.emit(item.name if item is not None else None, e.globalPos())
 
     def _on_selection(self) -> None:
@@ -927,22 +930,55 @@ class JobGraphView(QGraphicsView):
         self.drop_links()
 
     def mousePressEvent(self, e) -> None:
+        self._press = None
         if self.editor.editing and self.editor.press(e):
             e.accept()
             return
+        if not self.editor.editing and e.button() == Qt.LeftButton:
+            card = self.card_at(e.pos())
+            if card is not None:
+                self._press = (card.name, e.pos())
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e) -> None:
         if self.editor.editing and self.editor.move(e):
             e.accept()
             return
+        if self._press is not None and e.buttons() & Qt.LeftButton and \
+                (e.pos() - self._press[1]).manhattanLength() >= QApplication.startDragDistance():
+            self._drag(self._press[0])
+            e.accept()
+            return
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e) -> None:
+        self._press = None
         if self.editor.editing and self.editor.release(e):
             e.accept()
             return
         super().mouseReleaseEvent(e)
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        card = None if self.editor.editing or e.button() != Qt.LeftButton else self.card_at(e.pos())
+        if card is not None:
+            e.accept()
+            self.job_activated.emit(card.name)
+            return
+        super().mouseDoubleClickEvent(e)
+
+    def _drag(self, name: str) -> None:
+        """A card dragged: the job, to an input field of the job editor (ui/job_drag.py)."""
+        self._press = None
+        grabber = self.scene().mouseGrabberItem()  # the release goes to the drag, not to the card
+        if grabber is not None:
+            grabber.ungrabMouse()
+        card = self.nodes.get(name)
+        info = card.info if card is not None else None
+        self.drag_started.emit(name)
+        try:
+            start_job_drag(self, name, style.job_label(name, info.process.alias) if info else name)
+        finally:
+            self.drag_started.emit(None)
 
     def keyPressEvent(self, e) -> None:
         if self.editor.editing and e.key() == Qt.Key_Space:

@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from qtpy.QtWidgets import QAction, QDockWidget, QMainWindow, QMessageBox, QVBoxLayout, QWidget
+from qtpy.QtGui import QKeySequence
+from qtpy.QtWidgets import QAction, QDockWidget, QMainWindow, QMessageBox, QShortcut, QVBoxLayout, QWidget
 
 from cryo_savanna.env.relion_env import RelionEnv, RelionEnvError
 from cryo_savanna.jobdefs import external_jobs
@@ -170,6 +171,9 @@ class ActionsBase(QObject):
         self.editor_window.shown.connect(lambda _: self._sync_editor_action())
         self.set_editor_place("window")
         self.editor.closed.connect(self.hide_editor)
+        # Esc closes it too, docked or in its own window (it keeps what was filled in: Ctrl+E shows it again)
+        esc = QShortcut(QKeySequence(Qt.Key_Escape), self.editor, context=Qt.WidgetWithChildrenShortcut)
+        esc.activated.connect(self.hide_editor)
         self._edits = 0  # times the editor was filled: a job started from it closes it only if still shown
         self._disk_window: DiskUsageWindow | None = None
         self.tools: list[QMainWindow] = []  # open selection windows

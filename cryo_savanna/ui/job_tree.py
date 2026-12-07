@@ -14,6 +14,7 @@ from qtpy.QtWidgets import QAbstractItemView, QHeaderView, QTreeView
 from cryo_savanna.project.snapshot import JobInfo, ProjectSnapshot
 from cryo_savanna.project.summary import JobSummary
 from cryo_savanna.ui import style
+from cryo_savanna.ui.job_drag import start_job_drag
 
 NAME_ROLE = Qt.UserRole + 1  # job name ("Class2D/job005/") on column 0
 SORT_ROLE = Qt.UserRole + 2
@@ -110,6 +111,8 @@ class JobFilterProxy(QSortFilterProxyModel):
 
 class JobTreeView(QTreeView):
     job_selected = Signal(str)
+    job_activated = Signal(str)  # double-clicked
+    drag_started = Signal(object)  # the job dragged (to an input field of the job editor); None: dropped or given up
 
     def __init__(self, type_names: dict[str, str], parent=None):
         super().__init__(parent)
@@ -144,6 +147,9 @@ class JobTreeView(QTreeView):
         self.collapsed.connect(lambda i: self._collapsed.add(self._name(i)))
         self.selectionModel().currentChanged.connect(self._on_current)
         self.clicked.connect(self._on_clicked)
+        self.doubleClicked.connect(lambda idx: idx.isValid() and self.job_activated.emit(self._name(idx)))
+        self.setDragEnabled(True)  # a job onto an input field of the job editor (startDrag)
+        self.setDragDropMode(QAbstractItemView.DragOnly)
 
     # ------------------------------------------------------------------ public
     @contextlib.contextmanager
@@ -356,6 +362,19 @@ class JobTreeView(QTreeView):
                 out.append(self._name(parent))
             stack.extend(reversed(kids))
         return out
+
+    def startDrag(self, supported_actions) -> None:
+        """The job pressed, by name (ui/job_drag.py), not the row's cells."""
+        idx = self.currentIndex()
+        if not idx.isValid():
+            return
+        name = self._name(idx)
+        info = self._snapshot.jobs.get(name) if self._snapshot is not None else None
+        self.drag_started.emit(name)
+        try:
+            start_job_drag(self, name, style.job_label(name, info.process.alias) if info else name)
+        finally:
+            self.drag_started.emit(None)
 
     # ------------------------------------------------------------------ internals
     def _name(self, idx: QModelIndex) -> str:
