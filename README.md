@@ -62,7 +62,9 @@ and can be used interchangeably, even at the same time, on the same project.
   same view across.
 - Tilt series, tomograms and the particles picked in them.
 - A Files tab for every job: STAR files as sortable tables with column plots, and MRC images,
-  stacks and volumes.
+  stacks and volumes. Copy download command puts an `rsync`/`scp` command for the selected files (or a
+  whole job) on the clipboard, to fetch them to your own machine when connected over X11 (the template
+  is in Preferences).
 - Double-click a job for its overview, options, results and logs in a window of its own, one per job
   (or docked on the right: Preferences). Any viewer can be opened in its own window (⧉ or Ctrl+Shift+P).
 - Drag a job from the list or the tree onto an input field of the docked job editor to fill it with that

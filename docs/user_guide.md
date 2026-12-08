@@ -322,6 +322,18 @@ Each job gets the tabs that fit what it made:
 "Open in napari" starts RELION's own `relion_python_tomo_view`; "Open in ChimeraX" starts
 ChimeraX (from PATH, Preferences, or `$CRYO_SAVANNA_CHIMERAX`).
 
+### Downloading files to your own machine
+
+- In the Files tab: the button under the file list, or the list's right-click menu, for the files and
+  folders selected (Ctrl+click, Shift+click for several; a folder comes whole); with none selected, the
+  job's folder.
+- For a whole job: its right-click menu in the list or the tree, or Job → Copy download command.
+
+The command comes from Preferences → Download command. By default
+`rsync -avP {user}@{host}:{path} .`, with your login name and this machine's name. Symbolic links are
+followed. On XQuartz, the X11 clipboard reaches the
+Mac's when "Enable syncing" is on (XQuartz → Settings → Pasteboard, the default).
+
 ## Selecting classes and tilt images
 
 The interactive steps of two RELION jobs can be done in cryo-savanna. In the job editor, the Running
@@ -855,6 +867,20 @@ deleted).
 
 The ChimeraX that "Open in ChimeraX" starts; empty, the one on PATH. A `$CRYO_SAVANNA_CHIMERAX` set
 in the shell wins over this preference.
+
+### Download command
+
+The command Copy download command puts on the clipboard (see "Downloading files to your own
+machine"). Placeholders:
+
+- `{path}`: the absolute path. With several files, the word holding it is repeated once per file:
+  `rsync -avP {user}@{host}:{path} .` gives `rsync -avP me@login1:/a me@login1:/b .`.
+- `{user}`: the login name cryo-savanna runs as.
+- `{host}`: the name of the machine cryo-savanna runs on.
+
+Without `{path}`, the paths go at the end. If you reach the machine through a jump host, or by a name
+from your `~/.ssh/config`, write that name instead of `{host}`, e.g. `rsync -avP cluster:{path} .` or
+`scp -r me@login.example.org:{path} ~/Downloads/`. Empty: `rsync -avP {user}@{host}:{path} .`.
 
 ### Local GPU queue
 
