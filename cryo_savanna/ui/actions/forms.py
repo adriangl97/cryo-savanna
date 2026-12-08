@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """New, clone, continue and overwrite jobs, and what happens when the job editor submits one: RELION's job
 types, the CLI tools (jobdefs/cli_tools.py) and cryo-savanna's own External jobs (pytom, AreTomo3, tomogram
-masks, zero-weight particle splits, MemBrain-seg, csparc2star, defocus handedness: jobdefs/external_jobs.py)."""
+masks, zero-weight particle splits, MemBrain-seg, csparc2star, defocus handedness, miss-alignment:
+jobdefs/external_jobs.py)."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from cryo_savanna.jobdefs import (
     external_jobs,
     hand_jobs,
     membrain_jobs,
+    missalign_jobs,
     split_jobs,
     tomomask_jobs,
 )
@@ -129,6 +131,26 @@ class FormActions(_Base):
             values.update(hand_jobs.newest_input(pipeline))
         self._edit(variant.program, self.editor.new_job, variant, values,
                    f"{variant.description}. Runs as a RELION External job (CTFFIND from its executable).")
+
+    def new_missalign_job(self, kind: str = missalign_jobs.INFER) -> None:
+        """A miss-alignment job (train or infer): the form, with the environment, caches and cluster settings of the
+        project's last one, its newest aligned tilt series and (infer) its newest train job's models."""
+        try:
+            variant = self.missalign.variant(kind)
+        except RelionEnvError as e:
+            self._env_error("miss-alignment", e)
+            return
+        values = variant.default_values(self.env)
+        pipeline = self.snapshot.pipeline if self.snapshot is not None else None
+        if self.project_dir is not None:
+            jobs = [n for n, j in self.snapshot.jobs.items() if j.program in missalign_jobs.TITLES.values()] \
+                if self.snapshot is not None else None
+            values.update(missalign_jobs.last_settings(self.project_dir, pipeline, jobs))
+        if pipeline is not None:
+            values.update(missalign_jobs.newest_inputs(pipeline, kind))
+        self._edit(variant.program, self.editor.new_job, variant, values,
+                   f"{variant.description}. Runs as a RELION External job (miss-alignment from its conda "
+                   "environment).")
 
     def new_tomomask_job(self, kind: str = tomomask_jobs.MASKS) -> None:
         """A tomogram mask job: the form, with the newest tomogram set."""

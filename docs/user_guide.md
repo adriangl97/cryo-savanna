@@ -625,6 +625,74 @@ tilted image each). Tilt series from one microscope and one alignment program sh
 hand: the job warns when they do not. Data with a phase plate is not supported: CTFFIND fits no phase
 shift here.
 
+### miss-alignment: deep-learning tilt-series alignment
+
+[miss-alignment](https://github.com/warpem/miss-alignment) refines the alignment of tilt series. It comes as two jobs, both RELION External jobs:
+
+- **Additional external jobs → miss-alignment: align tilt series (pretrained models)** (`miss-alignment
+  infer`) aligns with models made before: easymode's pretrained models (downloaded the first time, then
+  cached), or those of a training job.
+- **Additional external jobs → miss-alignment: train models and align tilt series** (`miss-alignment
+  train`) trains the models on the data set itself: each iteration trains a model, then aligns the tilt
+  series with it.
+
+miss-alignment does not come with cryo-savanna. Give its conda environment on the *Compute* tab
+(`miss-alignment` then runs with `conda run -n <environment>`; leave it empty when `miss-alignment` is on the
+PATH; `$CRYO_SAVANNA_MISSALIGN_ENV` sets the default, else `miss-alignment`).
+
+**Input.** miss-alignment works on Warp's tilt series, which the job keeps in its own folder,
+`warp_tiltseries/`. Either input works:
+
+- *RELION tilt series*: a RELION 5 tilt-series set with an alignment, the `aligned_tilt_series.star` of an
+  alignment job (AreTomo3, IMOD, RELION's) or a `tomograms.star`. miss-alignment refines the alignment. Each tilt series becomes a Warp XML with the same projection, its motion-corrected
+  images (`rlnMicrographName`) are linked as Warp's averages, and miss-alignment stacks them at *Stack
+  pixel size* (10 Å by default). After the last iteration the alignment is written back as a RELION 5
+  tilt-series set, `aligned_tilt_series.star` with `tilt_series/<rlnTomoName>.star`: the job's output, for
+  Reconstruct tomograms and what follows. Warp's tomogram is RELION's mirrored in Z, as when both import
+  the same AreTomo or IMOD alignment: Warp's tilt angles are RELION's. `rlnTomoHand` +1 becomes Warp's
+  *AreAnglesInverted*, −1 not inverted, as Warp's own RELION export has it. miss-alignment only uses the CTF and the hand with *Apply CTF?*.
+- *Warp tilt series*: a WarpTools `warp_tiltseries/` folder. Its XMLs are copied (the folder is never
+  changed); the stacks in its `tiltstack/` are used as they are, or, with a *Stack pixel size*, made again
+  from Warp's averages in the job's folder. The aligned XMLs in the job's `warp_tiltseries/` are the result,
+  for WarpTools (`ts_ctf`, then `ts_reconstruct`).
+
+RELION 5 keeps one shift per tilt. An iteration with a local alignment (`AxB`: a grid of shifts over each
+image) goes into the shift as its mean over the image. What is left (its RMS per tilt, column
+`savannaMissAlignWarpRms` of the per-tilt STAR files) is lost, and a volume warp (`AxBxCxD`) is not carried
+over. For those, use the Warp tilt series.
+
+The other options of the *Input* tab: only some tilt series (`rlnTomoName`s, or the XMLs' names), the size
+and thickness of the volume miss-alignment samples (empty: the tomogram's size in the set, else the image's),
+and a cross-correlation pre-alignment (`--preprocess`).
+
+**Iterations.** *Iteration schedule* is one `<downsample>:<alignment>` per iteration, separated by spaces:
+the alignment is `anchoring`, `global`, a grid `AxB` (image warp) or `AxBxCxD` (volume warp). The training
+job's default is miss-alignment's own (`3:anchoring 2:anchoring 1:global 1:global` then `1:3x3` four
+times). An inference job takes the schedule of its models when it is left empty: that of the training job,
+or the 8 iterations of the pretrained models; a schedule given has at most as many iterations as there are
+models. *Base config file* is a miss-alignment `config.yaml` whose settings the form's override (merged with
+PyYAML from miss-alignment's environment). The job writes the config it runs with as `config.yaml`.
+
+- *Training* (training job): the model architecture, an initial model (checkpoint), the loss margin,
+  learning rate and its schedule, the epochs per iteration, the batch and patch sizes.
+- *Shifts* (training job): the misalignments the training adds to tilt series (trajectories, jitter,
+  outliers, fractures): how often and how large.
+- *Alignment*: the patch size, overlap and batch size of the alignment.
+- *Compute*: *GPUs to use* (`0:1:2:3`, the local GPU queue's too). A training job trains on *Training
+  GPUs* and reconstructs on *Reconstruction workers*, both by the same numbers, and they may be the same
+  GPUs. With several training GPUs, *Disable NCCL peer-to-peer?* helps GPUs that hang in NCCL. Each
+  process runs one thread (`OMP_NUM_THREADS=1`). *Temporary folder* is miss-alignment's `TMPDIR`.
+- *Cluster*: *Cluster workers* reconstruct on SLURM jobs miss-alignment submits itself, with its
+  `MISS_CLUSTER_CONFIG` (*Cluster config*), `MISS_CLUSTER_SCRIPT` (*Cluster worker script*) and
+  `MISS_CLUSTER_VAR_<name>` (*Cluster script variables*, `name=value` separated by spaces).
+
+**Results.** Each iteration leaves its XMLs in `warp_tiltseries/iterN/`. The job writes
+`miss_alignment.star` as iterations finish: the iterations, their status and mean final loss, and the final
+loss of each tilt series in each; the job's **Losses** tab plots them. A training job also writes
+`miss_alignment_models.star` (its models and their schedule), the input of an inference job. A Continue
+starts after the last iteration finished (or at *Start at iteration*), so after a failure only the rest run. miss-alignment's log is
+`miss_alignment.log`.
+
 ### MemBrain-seg: membrane segmentation
 
 [MemBrain-seg](https://github.com/teamtomo/membrain-seg) segments membranes in tomograms on GPUs.

@@ -360,6 +360,31 @@ def test_log_panel_reads_every_log_while_run_out_keeps_changing(qtbot, tmp_path)
     assert "out of memory" in panel.views["run.err"].toPlainText() and panel.tabText(1) == "run.err ⚠"
 
 
+def test_log_panel_has_a_tab_for_miss_alignment_log_once_the_job_writes_it(qtbot, tmp_path):
+    from cryo_savanna.ui.log_panel import LogPanel
+    job, other = tmp_path / "External/job002", tmp_path / "External/job001"
+    for d in (job, other):
+        d.mkdir(parents=True)
+        (d / "run.out").write_text("start\n")
+    panel = LogPanel()
+    qtbot.addWidget(panel)
+    panel.show_job(job)
+    assert panel.count() == 3 and "miss_alignment.log" not in panel.views
+    (job / "miss_alignment.log").write_text("epoch 1\n")
+    panel.refresh()  # the job started miss-alignment: its log gets a tab at the next poll
+    assert panel.tabText(3) == "miss_alignment.log" and "epoch 1" in panel.views["miss_alignment.log"].toPlainText()
+    with open(job / "miss_alignment.log", "a") as f:
+        f.write("epoch 2\n")
+    panel.refresh()
+    assert "epoch 2" in panel.views["miss_alignment.log"].toPlainText()
+    panel.show_log("miss_alignment.log")
+    assert panel.currentWidget() is panel.views["miss_alignment.log"]
+    panel.show_job(other)  # a job without one: no tab
+    assert panel.count() == 3 and "miss_alignment.log" not in panel.views
+    panel.show_job(job)
+    assert panel.count() == 4 and "epoch 2" in panel.views["miss_alignment.log"].toPlainText()
+
+
 def test_window_follows_a_project_with_a_loop_of_parents(window, tmp_path):
     from tests.test_snapshot import make_looped_project
     project = make_looped_project(tmp_path / "looped")

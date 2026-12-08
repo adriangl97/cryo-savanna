@@ -14,6 +14,7 @@ of its alignment (AreTomo3's, from its .aln) and its rotation.
 from __future__ import annotations
 
 import os
+import textwrap
 from pathlib import Path
 
 from qtpy.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSpinBox, QVBoxLayout,
@@ -22,6 +23,7 @@ from qtpy.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QMessageBox, QPushBu
 from cryo_savanna import aretomo_runner as A
 from cryo_savanna.jobdefs import aretomo_jobs as J
 from cryo_savanna.stamps import stamp as _stamp
+from cryo_savanna.ui.elided import ElidedLabel
 from cryo_savanna.viewers.tasks import TaskError, Tasks
 from cryo_savanna.viewers.tomo_viewer import TomogramViewer
 
@@ -32,6 +34,22 @@ def _px(v: int | None) -> str:
 
 def _yesno(v: bool | None) -> str:
     return "" if v is None else ("yes" if v else "no")
+
+
+MAX_NAMES = 3  # more tilt series to align or rotate again than this: their number in the note, the names in its tooltip
+
+
+def _which(names: list[str], current: str | None = None) -> str:
+    """The tilt series of a note: their names if few, else how many (and whether the one shown is one of them)."""
+    if len(names) <= MAX_NAMES:
+        return ", ".join(names)
+    return f"{len(names)} tilt series" + (f" ({current} among them)" if current in names else "")
+
+
+def _listing(title: str, names: list[str]) -> str:
+    """A tooltip's list of tilt series, wrapped."""
+    return f"{title} ({len(names)}):\n" + textwrap.fill(", ".join(names), 100, initial_indent="  ",
+                                                          subsequent_indent="  ", break_on_hyphens=False)
 
 
 class AretomoTomogramsView(QWidget):
@@ -71,15 +89,16 @@ class AretomoTomogramsView(QWidget):
                                  "aligned and reconstructed again, and only those whose rotation changed are "
                                  "rotated and reconstructed again")
         self.save_btn.clicked.connect(self.save)
-        self.note = QLabel()
+        self.note = ElidedLabel()  # however many tilt series it names, never wider than the bar has room for
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
         for w in (self.title, self.spin, self.job_btn, self.rot, self.save_btn):
             bar.addWidget(w)
-        bar.addWidget(self.note, 1)
+        bar.addStretch(1)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addLayout(bar)
+        lay.addWidget(self.note)  # a line of its own: all the width of the view
         lay.addWidget(self.viewer, 1)
         self._set_enabled(False)
         self.load()
@@ -103,7 +122,7 @@ class AretomoTomogramsView(QWidget):
         if isinstance(result, TaskError):
             self.settings = None
             self._set_enabled(False)
-            self.note.setText(f"⚠ {result}")
+            self._set_note(f"⚠ {result}", [], [])
             return
         self.settings, self.dirty = result, False
         self._fill_columns()
@@ -198,12 +217,23 @@ class AretomoTomogramsView(QWidget):
         redo = st.to_align(names)
         if redo:
             parts.append(("continue the job to align again: " if not self.dirty else "after Save, a continue "
-                          "aligns again: ") + ", ".join(redo))
+                          "aligns again: ") + _which(redo, name))
         turn = st.to_rotate(names) if st.recon else []
         if turn:
             parts.append(("continue the job to rotate: " if not self.dirty else "after Save, a continue "
-                          "rotates: ") + ", ".join(turn))
-        self.note.setText("   ·   ".join(parts))
+                          "rotates: ") + _which(turn, name))
+        self._set_note("   ·   ".join(parts), redo, turn)
+
+    def _set_note(self, text: str, redo: list[str], turn: list[str]) -> None:
+        """The note, and in its tooltip all of it with every tilt series to align or rotate again (marked with →
+        in the table)."""
+        self.note.setText(text)
+        tip = [text.replace("   ·   ", "\n")]
+        if redo:
+            tip.append(_listing("To align and reconstruct again", redo))
+        if turn:
+            tip.append(_listing("To rotate (or turn back) and reconstruct again", turn))
+        self.note.setToolTip("\n\n".join(tip))
 
     # -- changing ------------------------------------------------------------------------------
     def set_align_z(self, value: int, name: str | None = None) -> None:
@@ -275,8 +305,8 @@ class AretomoTomogramsView(QWidget):
         self._update_note()
         names = self._names()
         redo, turn = st.to_align(names), (st.to_rotate(names) if st.recon else [])
-        todo = ([f"align and reconstruct again: {', '.join(redo)}"] if redo else []) + \
-            ([f"rotate the tilt axis (or turn it back) and reconstruct again: {', '.join(turn)}"] if turn else [])
-        self.note.setText("Saved. " + (f"Continue the job to {'; '.join(todo)}" if todo
-                                       else "No tilt series to align or rotate again"))
+        todo = ([f"align and reconstruct again: {_which(redo)}"] if redo else []) + \
+            ([f"rotate the tilt axis (or turn it back) and reconstruct again: {_which(turn)}"] if turn else [])
+        self._set_note("Saved. " + (f"Continue the job to {'; '.join(todo)}" if todo
+                                    else "No tilt series to align or rotate again"), redo, turn)
         return True

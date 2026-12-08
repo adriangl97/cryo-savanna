@@ -359,6 +359,8 @@ def test_every_kind_of_external_job_is_known_in_one_place(tmp_path):
                    "CtfFind/job003/micrographs_ctf.star", "csparc_runner.py"),
         X.HAND: ("hand", {"in_tiltseries": "./External/job004/aligned_tilt_series.star"},
                  "External/job004/aligned_tilt_series.star", "hand_runner.py"),
+        X.MISSALIGN: ("train", {"in_tiltseries": "./External/job004/aligned_tilt_series.star"},
+                      "External/job004/aligned_tilt_series.star", "missalign_runner.py"),
     }
     assert set(made) == {f.name for f in X.FAMILIES} == set(forms.catalogs)
     for family, (kind, values, main, runner) in made.items():

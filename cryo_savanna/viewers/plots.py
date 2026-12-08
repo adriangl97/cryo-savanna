@@ -15,6 +15,7 @@ from cryo_savanna.results.tables import Table
 # colour-blind-safe series colours (Okabe-Ito), then pyqtgraph's hues
 SERIES = [(0, 114, 178), (213, 94, 0), (0, 158, 115), (204, 121, 167), (230, 159, 0), (86, 180, 233),
           (120, 120, 120), (240, 228, 66)]
+POINTS = ("Each row", "Mean per X")  # TablePlot's Scatter: a point for each row, or the mean of Y for each X
 
 
 def series_pen(i: int, dashed: bool = False):
@@ -70,7 +71,8 @@ class FigureGrid(pg.GraphicsLayoutWidget):
 
 
 class TablePlot(QWidget):
-    """Histograms of some numeric columns, or one column against another; a clicked point emits its row."""
+    """Histograms of some numeric columns, or one column against another (each row, or the mean of Y for each value
+    of X); a clicked point emits its row."""
 
     row_clicked = Signal(int)
 
@@ -83,7 +85,10 @@ class TablePlot(QWidget):
         self.xcol, self.ycol = QComboBox(), QComboBox()
         self.cols = QComboBox()
         self.cols.setToolTip("Column to show (Histograms: the default set, or one column)")
-        for w in (self.mode, self.xcol, self.ycol, self.cols):
+        self.points = QComboBox()
+        self.points.addItems(POINTS)
+        self.points.setToolTip("A point for each row, or one for each value of X: the mean of Y over its rows")
+        for w in (self.mode, self.xcol, self.ycol, self.cols, self.points):
             w.currentIndexChanged.connect(lambda _: self.redraw())
         self.xcol.setMinimumContentsLength(18)
         self.ycol.setMinimumContentsLength(18)
@@ -92,7 +97,7 @@ class TablePlot(QWidget):
         bar.addWidget(self.mode)
         self.lbl_cols = QLabel("Column:")
         self.lbl_x, self.lbl_y = QLabel("X:"), QLabel("Y:")
-        for w in (self.lbl_cols, self.cols, self.lbl_x, self.xcol, self.lbl_y, self.ycol):
+        for w in (self.lbl_cols, self.cols, self.lbl_x, self.xcol, self.lbl_y, self.ycol, self.points):
             bar.addWidget(w)
         bar.addStretch(1)
         self.info = QLabel()
@@ -104,13 +109,19 @@ class TablePlot(QWidget):
         lay.addWidget(self.grid, 1)
         self.scatter: pg.ScatterPlotItem | None = None
 
-    def set_table(self, table: Table, columns: list[str] | None = None, scatter: tuple[str, str] | None = None) -> None:
-        keep = (self.mode.currentIndex(), self.cols.currentText(), self.xcol.currentText(), self.ycol.currentText())
+    def set_table(self, table: Table, columns: list[str] | None = None, scatter: tuple[str, str] | None = None,
+                  start_scatter: bool = False, mean: bool = False) -> None:
+        """``columns``: the default set of histograms; ``scatter``: the (X, Y) first shown in Scatter, which is shown
+        first if ``start_scatter``, with the mean of Y for each X if ``mean``. Later tables (the file rewritten) keep
+        what was chosen."""
+        keep = (self.mode.currentIndex(), self.points.currentIndex(), self.cols.currentText(),
+                self.xcol.currentText(), self.ycol.currentText())
         first = self.table is None
         self.table = table
         numeric = table.numeric_columns()
         self.default_columns = [c for c in (columns or []) if c in numeric] or numeric[:4]
-        for w in (self.mode, self.xcol, self.ycol, self.cols):
+        controls = (self.mode, self.xcol, self.ycol, self.cols, self.points)
+        for w in controls:
             w.blockSignals(True)
         self.cols.clear()
         self.cols.addItems(["(default set)"] + numeric)
@@ -125,13 +136,16 @@ class TablePlot(QWidget):
             elif len(numeric) > 1:
                 self.xcol.setCurrentIndex(1)
                 self.ycol.setCurrentIndex(1)
+            self.mode.setCurrentIndex(1 if start_scatter else 0)
+            self.points.setCurrentIndex(1 if mean else 0)
         else:
             self.mode.setCurrentIndex(keep[0])
-            for w, t in zip((self.cols, self.xcol, self.ycol), keep[1:]):
+            self.points.setCurrentIndex(keep[1])
+            for w, t in zip((self.cols, self.xcol, self.ycol), keep[2:]):
                 i = w.findText(t)
                 if i >= 0:
                     w.setCurrentIndex(i)
-        for w in (self.mode, self.xcol, self.ycol, self.cols):
+        for w in controls:
             w.blockSignals(False)
         self.redraw()
 
@@ -144,7 +158,7 @@ class TablePlot(QWidget):
         hist = self.mode.currentIndex() == 0
         for w in (self.lbl_cols, self.cols):
             w.setVisible(hist)
-        for w in (self.lbl_x, self.xcol, self.lbl_y, self.ycol):
+        for w in (self.lbl_x, self.xcol, self.lbl_y, self.ycol, self.points):
             w.setVisible(not hist)
         if hist:
             cols = self.default_columns if self.cols.currentIndex() <= 0 else [self.cols.currentText()]
@@ -173,6 +187,12 @@ class TablePlot(QWidget):
         p.setLabel("left", ycol.removeprefix("rln"))
         p.showGrid(x=True, y=True, alpha=0.2)
         ok = np.isfinite(x) & np.isfinite(y)
+        if self.points.currentIndex() == 1:
+            xs, ys = mean_per_x(x[ok], y[ok])
+            p.setLabel("left", "mean " + ycol.removeprefix("rln"))
+            p.addItem(pg.ScatterPlotItem(x=xs, y=ys, size=8, pen=None, brush=pg.mkBrush(0, 114, 178, 220)))
+            self.info.setText(f"{len(xs)} values of X, the mean of {int(ok.sum())} rows")
+            return
         rows = np.nonzero(ok)[0]
         step = max(1, len(rows) // 200_000)  # a scatter of millions of particles: every n-th one
         rows = rows[::step]
@@ -192,6 +212,14 @@ class TablePlot(QWidget):
     def _clicked(self, item, points, *args) -> None:
         if len(points):
             self.row_clicked.emit(int(points[0].data()))
+
+
+def mean_per_x(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The values of ``x`` (sorted) and the mean of ``y`` over the rows of each."""
+    xs, which = np.unique(x, return_inverse=True)
+    if not len(xs):
+        return xs, np.empty(0)
+    return xs, np.bincount(which, weights=y) / np.bincount(which)
 
 
 class AnglesPlot(QWidget):

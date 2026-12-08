@@ -142,7 +142,7 @@ class ActionsBase(QObject):
         self._shown_inputs: dict[str, list[str]] = {}  # as last told (editor_inputs)
         self.editor.inputs_changed.connect(lambda _: self._tell_editor_inputs())
         # the forms of the External jobs made here (CLI tools, pytom, AreTomo3, tomogram masks, particle splits,
-        # MemBrain-seg, csparc2star, defocus handedness),
+        # MemBrain-seg, csparc2star, defocus handedness, miss-alignment),
         # built once
         self.forms = external_jobs.Forms(defs, env, self.editor.flag_source)
         self.cli, self.pytom = self.forms.cli, self.forms.pytom
@@ -151,6 +151,7 @@ class ActionsBase(QObject):
         self.membrain = self.forms.membrain
         self.csparc = self.forms.csparc
         self.hand = self.forms.hand
+        self.missalign = self.forms.missalign
         warm_pytom_defaults()  # "module avail cuda", in the background: not when the first form opens
         self.editor.submit.connect(self._on_submit)
         self.editor.submit_many.connect(self._on_submit_many)

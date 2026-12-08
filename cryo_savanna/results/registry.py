@@ -276,11 +276,22 @@ def _hand_views(ctx: JobContext, kind: str, add, add_maps) -> None:
     add(HAND_PLOTS, "Handedness", job=ctx.name)
 
 
+def _missalign_views(ctx: JobContext, kind: str, add, add_maps) -> None:
+    """miss-alignment jobs (jobdefs/missalign_jobs.py): the final loss of each tilt series by iteration, from the
+    miss_alignment.star the job rewrites as iterations finish (so it shows while it runs), first as the mean loss of
+    each iteration; its RELION tilt-series set gets the usual view."""
+    from cryo_savanna import missalign_runner as A
+    summary = ctx.name + A.SUMMARY
+    if ctx.exists(summary):
+        add(TABLE_PLOT, "Losses", star=summary, block="losses", columns=[A.COL_ITER, A.COL_LOSS],
+            scatter=(A.COL_ITER, A.COL_LOSS), start_scatter=True, mean=True)
+
+
 # The viewers of the External jobs made from cryo-savanna's own forms, by family (jobdefs/external_jobs.py):
 # (ctx, kind, add, add_maps). A CLI tool has none of its own: its output files get the usual ones.
 EXTERNAL_VIEWS = {"pytom": _pytom_views, "aretomo": _aretomo_views, "tomomask": _tomomask_views,
                   "split": _split_views, "membrain": _membrain_views, "csparc": _csparc_views,
-                  "hand": _hand_views}
+                  "hand": _hand_views, "missalign": _missalign_views}
 
 
 def views_for(ctx: JobContext) -> list[ViewSpec]:

@@ -340,10 +340,12 @@ class FiguresView(QWidget):
 
 class TablePlotView(QWidget):
     def __init__(self, project_dir: Path, star: str, block: str, columns: list[str] | None = None,
-                 scatter: tuple[str, str] | None = None, parent=None):
+                 scatter: tuple[str, str] | None = None, start_scatter: bool = False, mean: bool = False,
+                 parent=None):
         super().__init__(parent)
         self.project_dir, self.star, self.block = Path(project_dir), star, block
         self.columns, self.scatter = columns, scatter
+        self.start_scatter, self.mean = start_scatter, mean
         self.tasks = Tasks(self)
         self.plot = TablePlot()
         lay = QVBoxLayout(self)
@@ -365,7 +367,7 @@ class TablePlotView(QWidget):
         if isinstance(t, TaskError) or t is None:
             self.plot.info.setText(f"⚠ {t}" if t is not None else "no such table")
             return
-        self.plot.set_table(t, self.columns, self.scatter)
+        self.plot.set_table(t, self.columns, self.scatter, self.start_scatter, self.mean)
 
 
 class AnglesView(QWidget):
@@ -677,7 +679,8 @@ def _build_view(spec: R.ViewSpec, ctx: R.JobContext, cache: ThumbCache | None, r
     if spec.kind == R.PLOTS:
         return FiguresView(project, a["figures"], job=a.get("job", ""), star=a.get("star", ""), args=a)
     if spec.kind == R.TABLE_PLOT:
-        return TablePlotView(project, a["star"], a.get("block", ""), a.get("columns"), a.get("scatter"))
+        return TablePlotView(project, a["star"], a.get("block", ""), a.get("columns"), a.get("scatter"),
+                             start_scatter=a.get("start_scatter", False), mean=a.get("mean", False))
     if spec.kind == R.ANGLES:
         return AnglesView(project, a["job"])
     if spec.kind == R.VOLUME:

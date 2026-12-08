@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QObject, QLineF, QPointF, QRect, QRectF, Qt, Signal
 from qtpy.QtGui import QKeySequence, QPainter, QPalette, QPen, QRegion
-from qtpy.QtWidgets import QAction, QFrame, QGraphicsView, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QToolButton
+from qtpy.QtWidgets import QAction, QFrame, QGraphicsView, QHBoxLayout, QMessageBox, QToolButton
 
+from cryo_savanna.ui.elided import ElidedLabel
 from cryo_savanna.ui.graph_layout import tidy_under_parent
 
 if TYPE_CHECKING:
@@ -405,21 +406,6 @@ class GraphEditor(QObject):
         return QGraphicsView.NoDrag if self.editing else QGraphicsView.ScrollHandDrag  # editing: drags done here
 
 
-class _ElidedLabel(QLabel):
-    """One line of text, cut short with … when narrow (it never keeps the bar from shrinking)."""
-
-    def __init__(self, text: str):
-        super().__init__()
-        self.full = text
-        self.setToolTip(text)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.setMinimumWidth(0)
-
-    def resizeEvent(self, e) -> None:
-        super().resizeEvent(e)
-        self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, self.width()))
-
-
 class EditBar(QFrame):
     """Above the tree while Edit is on: what the mouse does, Undo, Redo, Reset selected, Reset all, Cancel, Done.
     (Not over the cards: whatever is over them is painted again at every step of a drag.)"""
@@ -433,7 +419,8 @@ class EditBar(QFrame):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(6, 1, 2, 1)
         lay.setSpacing(0)
-        self.hint = _ElidedLabel(EDIT_HINT)
+        self.hint = ElidedLabel(EDIT_HINT)
+        self.hint.setToolTip(EDIT_HINT)
         lay.addWidget(self.hint, 1)
         self.buttons: dict[str, QToolButton] = {}
         for a in (*editor.tools, None, editor.act_cancel, editor.act_done):

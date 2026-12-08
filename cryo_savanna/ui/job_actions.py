@@ -18,7 +18,15 @@ from qtpy.QtGui import QKeySequence
 from qtpy.QtWidgets import QAction, QMainWindow, QMenu
 
 from cryo_savanna.env.relion_env import RelionEnv
-from cryo_savanna.jobdefs import aretomo_jobs, csparc_jobs, hand_jobs, membrain_jobs, split_jobs, tomomask_jobs
+from cryo_savanna.jobdefs import (
+    aretomo_jobs,
+    csparc_jobs,
+    hand_jobs,
+    membrain_jobs,
+    missalign_jobs,
+    split_jobs,
+    tomomask_jobs,
+)
 from cryo_savanna.jobdefs.cli_catalog import CATEGORIES, describe
 from cryo_savanna.jobdefs.model import JobDefs
 from cryo_savanna.jobdefs.pytom_jobs import DESCRIPTIONS as PYTOM_DESCRIPTIONS
@@ -150,6 +158,8 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
                      for k, t in tomomask_jobs.MENU_TEXT.items()],  # pytom's tomogram masks
                   [(f"aretomo:{k}", t, aretomo_jobs.DESCRIPTIONS[k], partial(self.new_aretomo_job, k))
                    for k, t in aretomo_jobs.MENU_TEXT.items()]
+                  + [(f"missalign:{k}", t, missalign_jobs.DESCRIPTIONS[k], partial(self.new_missalign_job, k))
+                     for k, t in missalign_jobs.MENU_TEXT.items()]  # the alignment refined by miss-alignment
                   + [(f"hand:{k}", t, hand_jobs.DESCRIPTIONS[k], partial(self.new_hand_job, k))
                      for k, t in hand_jobs.MENU_TEXT.items()]  # rlnTomoHand of the alignment
                   + [(f"membrain:{k}", t, membrain_jobs.DESCRIPTIONS[k], partial(self.new_membrain_job, k))
