@@ -94,7 +94,7 @@ class ProjectSnapshot:
         """``job`` and every job that uses its outputs, directly or through others (pipeline order)."""
         kids: dict[str, list[str]] = {}
         for n, j in self.jobs.items():
-            for p in {j.primary_parent, *j.other_parents} - {None}:
+            for p in {q for q in (j.primary_parent, *j.other_parents) if q is not None}:
                 kids.setdefault(p, []).append(n)
         seen, stack = {job}, [job]
         while stack:

@@ -111,7 +111,9 @@ class GraphEditor(QObject):
         if (self.state is None) != (self.entry is None):
             return True
         # (the places kept for deleted jobs are not cards: not compared)
-        return self.entry is not None and any(self.state.get(k) != p for k, p in self.entry.items() if k in self.state)
+        state, entry = self.state, self.entry
+        return state is not None and entry is not None and any(state.get(k) != p for k, p in entry.items()
+                                                               if k in state)
 
     def done(self) -> None:
         """Save the changes (no question) and turn Edit off."""

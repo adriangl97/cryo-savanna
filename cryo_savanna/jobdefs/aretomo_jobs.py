@@ -38,7 +38,7 @@ from cryo_savanna.jobdefs.pytom_jobs import (
     _yn,
     add_running_tab,
     decode,
-    encode,
+    encode_with,
 )
 from cryo_savanna.project.jobstar import JobStar
 from cryo_savanna.project.pipeline import Pipeline
@@ -395,10 +395,7 @@ def save_align_z(project_dir: Path, job: str, per_series: dict[str, int],
         job_rot = own.get("rotate_axis", "No") == "Yes"
         own["tomo_rotate_axis"] = " ".join(f"{k}={int(bool(v))}" for k, v in sorted(rotate.items())
                                            if bool(v) != job_rot)
-    text = encode(own, list(own))
-    if other:
-        text += " " + " ".join(other)
-    js.options["other_args"] = text
+    js.options["other_args"] = encode_with(own, other)
     js.write(Path(project_dir) / job / "job.star")
 
 

@@ -613,3 +613,143 @@ def test_the_newest_particles_of_a_job_tolerate_a_file_gone_meanwhile(tmp_path, 
         return ok
     monkeypatch.setattr(R.JobContext, "exists", exists_then_gone)
     assert R.job_particles(ctx) == "Refine3D/job011/run_it010_data.star"
+
+
+# ---------------------------------------------------------------------------- audit of 2026-12-08
+
+@pytest.mark.parametrize("link", ["symbolic", "hard"])
+def test_a_link_in_the_shared_lock_folder_is_not_followed(tmp_path, link):
+    """The GPU lock folder in /tmp is writable by every user: a lock file there that is a link to one of this
+    user's files (~/.bashrc) must not be opened, made writable by all, or overwritten with the run's label."""
+    from cryo_savanna import gpu_wait as W
+    locks, target = tmp_path / "locks", tmp_path / "bashrc"
+    locks.mkdir()
+    target.write_text("mine\n")
+    target.chmod(0o600)
+    lock = Path(W.lock_path(str(locks), "0"))
+    os.symlink(target, lock) if link == "symbolic" else os.link(target, lock)
+    with pytest.raises(OSError):
+        W.try_lock(str(locks), ["0"])
+    assert W.holder(str(locks), "0") == ""
+    assert target.stat().st_mode & 0o777 == 0o600 and target.read_text() == "mine\n"
+    fds = W.try_lock(str(locks), ["1"])  # a plain lock file: as before
+    assert fds is not None and len(fds) == 1
+    os.close(fds[0])
+
+
+def test_the_shared_lock_folder_is_not_taken_through_a_link(tmp_path, monkeypatch):
+    from cryo_savanna.project import gpu_queue as G
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    elsewhere.chmod(0o1777)
+    shared = tmp_path / "shared"
+    shared.symlink_to(elsewhere)
+    monkeypatch.setattr(G, "SHARED_DIR", str(shared))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    assert G.GpuQueue().lock_dir() != shared  # this user's own folder instead
+    os.remove(shared)
+    assert G.GpuQueue().lock_dir() == shared  # a real sticky folder: shared
+
+
+@pytest.mark.parametrize("module", ["aretomo_runner", "hand_runner"])
+def test_mrc_headers_the_runners_write_say_mrc2014_where_it_is_read(tmp_path, module):
+    """NVERSION is word 28 (byte 108); word 27 (byte 104) is EXTTYP."""
+    import importlib
+    import struct
+    m = importlib.import_module("cryo_savanna." + module)
+    if module == "aretomo_runner":
+        h = m._header(4, 4, 1, 2, 1.5)
+    else:
+        src = tmp_path / "src.mrc"
+        src.write_bytes(_float_mrc(8, 8))
+        m.write_patch(str(src), str(tmp_path / "p.mrc"), 0, 0, 4)
+        h = (tmp_path / "p.mrc").read_bytes()[:1024]
+    assert struct.unpack("<i", h[108:112])[0] == 20140
+    assert h[104:108] == b"\0\0\0\0"
+
+
+def _float_mrc(nx, ny):
+    import struct
+    h = bytearray(1024)
+    struct.pack_into("<10i", h, 0, nx, ny, 1, 2, 0, 0, 0, nx, ny, 1)
+    struct.pack_into("<3f", h, 40, float(nx), float(ny), 1.0)
+    h[208:212] = b"MAP "
+    return bytes(h) + bytes(4 * nx * ny)
+
+
+def test_words_besides_the_options_keep_their_quotes_when_the_options_are_written_again():
+    from cryo_savanna.jobdefs.pytom_jobs import decode, encode_with
+    own, other = decode("--a 'x y' extra 'two words' \"it's\"")
+    assert other == ["extra", "two words", "it's"]
+    assert decode(encode_with(own, other)) == (own, other)
+
+
+def test_a_damaged_saved_thumbnail_is_made_again(tmp_path):
+    from cryo_savanna.results import thumbnails as T
+    p = tmp_path / "t.npz"
+    T.to_npz(T.Thumbnail([T.Panel(np.zeros((4, 4), np.uint8))]), p)
+    p.write_bytes(p.read_bytes()[:40])
+    assert T.from_npz(p) is None
+
+
+def test_csparc_scale_factors_follow_the_axis_csparc2star_used():
+    """csparc2star.py --noswapxy multiplies X by micrograph_shape[0] and Y by [1] (pyem/metadata/cryosparc2.py):
+    the factor to RELION's pixels is RELION's size along the same axis over that one."""
+    from cryo_savanna.csparc_runner import _factors
+
+    class Mics:
+        def size(self, name):
+            return (2880, 2046)  # RELION's micrograph, binned 2
+
+        def pixel_size(self, name):
+            return 1.66
+
+    # default: shape (y, x) = (4092, 5760); X was multiplied by 5760, Y by 4092
+    assert _factors("a", "a", {"shape": (4092, 5760)}, Mics(), True) == (0.5, 0.5)
+    # --noswapxy: shape (x, y) = (5760, 4092) in this data; X was multiplied by 5760, Y by 4092
+    assert _factors("a", "a", {"shape": (5760, 4092)}, Mics(), False) == (0.5, 0.5)
+    assert _factors("a", "a", {"psize": 0.83}, Mics(), False) == (0.5, 0.5)
+
+
+def test_an_input_whose_job_ended_without_it_stops_the_wait(tmp_path, monkeypatch):
+    """gpu_wait used to wait for ever for an input whose job failed (finding 8): it now stops at the second look,
+    unless a process runs that job again or is queued to."""
+    from cryo_savanna import gpu_wait as W
+    monkeypatch.chdir(tmp_path)
+    job = tmp_path / "Class2D/job006"
+    job.mkdir(parents=True)
+    inp = "Class2D/job006/run_it025_optimiser.star"
+    locks = tmp_path / "locks"
+    locks.mkdir()
+
+    def table_with(*args):
+        return lambda: {10 + k: (1, a) for k, a in enumerate(args)}
+
+    # still running (no exit file): waits; stopped here after a few looks by a sleep that counts
+    looks = []
+
+    def sleep(_s):
+        looks.append(1)
+        if len(looks) > 3:
+            raise KeyboardInterrupt
+    monkeypatch.setattr(W.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        W.wait(str(locks), [], "t", poll_s=0, table=table_with(), inputs=[inp])
+    (job / "RELION_JOB_EXIT_FAILURE").touch()
+    # failed, but queued again in another run (its gpu_wait names it in --RunJobs), or running: still waits
+    for other in ("python3 -I gpu_wait.py --locks /x --gpus 0 -- relion_pipeliner --RunJobs Class2D/job006/ "
+                  "Class3D/job007/ --schedule s",
+                  "relion_refine --o Class2D/job006/run --j 4",
+                  "sh -c python3 run.py >> Class2D/job006/run.out"):
+        looks.clear()
+        with pytest.raises(KeyboardInterrupt):
+            W.wait(str(locks), [], "t", poll_s=0, table=table_with(other), inputs=[inp])
+    # a run that only waits for the same input, or runs another job, does not count: the wait ends
+    looks.clear()
+    with pytest.raises(W.InputLost, match="Class2D/job006 ended .RELION_JOB_EXIT_FAILURE."):
+        W.wait(str(locks), [], "t", poll_s=0, inputs=[inp], table=table_with(
+            "python3 gpu_wait.py --input Class2D/job006/run_it025_optimiser.star -- relion_pipeliner "
+            "--RunJobs Class3D/job007/ --schedule s", "relion_refine --o Class2D/job0061/run"))
+    assert len(looks) == 1  # at the second look
+    (job / "run_it025_optimiser.star").write_text("x")
+    assert W.wait(str(locks), [], "t", poll_s=0, table=table_with(), inputs=[inp]) == []

@@ -13,7 +13,7 @@ import pytest
 from cryo_savanna.images.mrc import ImageError
 from cryo_savanna.images.render import framing, render, rotation
 from cryo_savanna.images.volume import colormap, load_volume, outline, projection, resolution_range, section
-from cryo_savanna.viewers.external import chimerax_script, find_chimerax
+from cryo_savanna.viewers.external import UnsafePath, chimerax_script, find_chimerax
 
 
 def write_map(path, data, voxel=1.5):
@@ -116,6 +116,10 @@ def test_chimerax_script_and_lookup(tmp_path):
     assert "volume #2 style mesh level 0.5" in s and "volume #3 hide" in s
     assert "color sample #1 map #3 palette blue:cyan:green:yellow:red range 3.1,6.25" in s
     assert chimerax_script("/p/m.mrc").splitlines() == ['open "/p/m.mrc"', "volume #1 style surface", "view"]
+    assert chimerax_script("/p/my map.mrc").splitlines()[0] == 'open "/p/my map.mrc"'
+    for bad in ('/p/a"; close; open "/x.py', "/p/a\nopen /tmp/x.py", "/p/a;b.mrc", "/p/a\\b.mrc"):
+        with pytest.raises(UnsafePath):
+            chimerax_script("/p/m.mrc", mask=bad)
     exe = tmp_path / "bin" / "chimerax"
     exe.parent.mkdir()
     exe.write_text("#!/bin/sh\n")

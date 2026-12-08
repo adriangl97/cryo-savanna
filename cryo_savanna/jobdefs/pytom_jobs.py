@@ -370,6 +370,12 @@ def encode(values: dict[str, str], keys: list[str]) -> str:
     return " ".join(f"--{k} {_word(values.get(k, ''))}" for k in keys)
 
 
+def encode_with(values: dict[str, str], other: list[str]) -> str:
+    """The options (all of ``values``) as "Additional arguments", followed by the words ``other`` that decode()
+    found besides them, each quoted again (decode took their quotes off)."""
+    return " ".join([encode(values, list(values))] + [_word(w) for w in other]).strip()
+
+
 def quoted_values(values: dict[str, str], keys) -> list[str]:
     """Options whose value has a double quote, which cannot go into job.star's "Additional arguments"."""
     return [k for k in keys if '"' in values.get(k, "")]

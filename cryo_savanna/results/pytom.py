@@ -237,13 +237,10 @@ def save_extract_settings(project_dir: Path, job: str, per_tomogram: dict[str, i
         n = int(own.get("n_particles", "") or 1000)
     except ValueError:
         n = 1000
-    from cryo_savanna.jobdefs.pytom_jobs import decode, encode
+    from cryo_savanna.jobdefs.pytom_jobs import decode, encode_with
     _, other = decode(js.options.get("other_args", ""))
     own["tomo_n_particles"] = " ".join(f"{k}={v}" for k, v in per_tomogram.items() if v and v != n)
-    text = encode(own, list(own))
-    if other:
-        text += " " + " ".join(other)
-    js.options["other_args"] = text
+    js.options["other_args"] = encode_with(own, other)
     js.write(Path(project_dir) / job / "job.star")
 
 

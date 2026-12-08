@@ -602,17 +602,23 @@ def test_a_run_waiting_for_its_inputs_does_not_keep_the_threads_from_the_job_tha
     later = "Later/job099/micrographs.star"
     mask = pl.add_job(_external(project, later)).job
     rm = pl.run([mask], sec_wait_after=1)
-    assert rm.command[rm.command.index("--input") + 1] == later
-    time.sleep(0.5)
-    held = pl.held_jobs()[mask]
-    assert held.waiting and not held.waiting_for_threads and held_text("Scheduled", held) == "waiting for input"
-    between = pl.add_job(_external(project)).job
-    pl.run([between], sec_wait_after=1)
-    _wait(project, [between], timeout=20)  # it got the thread
-    (project / later).parent.mkdir(parents=True)
-    (project / later).write_text("")
-    _wait(project, [mask], timeout=30)
-    assert Pipeline.read(project).processes[mask].status == "Succeeded"
+    try:
+        assert rm.command[rm.command.index("--input") + 1] == later
+        time.sleep(0.5)
+        held = pl.held_jobs()[mask]
+        assert held.waiting and not held.waiting_for_threads and held_text("Scheduled", held) == "waiting for input"
+        between = pl.add_job(_external(project)).job
+        pl.run([between], sec_wait_after=1)
+        _wait(project, [between], timeout=20)  # it got the thread
+        (project / later).parent.mkdir(parents=True)
+        (project / later).write_text("")
+        _wait(project, [mask], timeout=30)
+        assert Pipeline.read(project).processes[mask].status == "Succeeded"
+    finally:  # a failure above leaves the run waiting for its input for ever (gpu_wait.py)
+        try:
+            os.killpg(rm.pid, 9)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 def test_a_job_relion_starts_in_the_background_is_counted_once(tmp_path):

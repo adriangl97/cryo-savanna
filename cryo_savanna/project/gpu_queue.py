@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping
@@ -156,9 +157,13 @@ class GpuQueue:
         shared = Path(SHARED_DIR)
         try:
             shared.mkdir(exist_ok=True)
-            if shared.stat().st_uid == os.getuid():
+            st = shared.lstat()  # a link put there by someone else is not followed
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid():
                 shared.chmod(0o1777)
-            if os.access(shared, os.W_OK | os.X_OK):
+                st = shared.lstat()
+            # a folder, sticky as /tmp (no one removes or replaces another user's lock files), that this user can
+            # write to; what is in it is opened with care (gpu_wait.open_lock)
+            if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_ISVTX and os.access(shared, os.W_OK | os.X_OK):
                 self._lock_dir = shared
                 return shared
         except OSError:
@@ -258,8 +263,9 @@ def _short(args: str, n: int = 80) -> str:
 def _gpu_lock_held(path: Path) -> bool:
     import errno
     import fcntl
+    from cryo_savanna import gpu_wait
     try:
-        fd = os.open(path, os.O_RDONLY)
+        fd = gpu_wait.open_lock(str(path), os.O_RDONLY)
     except OSError:
         return False
     try:

@@ -54,6 +54,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -934,7 +935,7 @@ def from_npz(path: Path) -> Thumbnail | None:
                           [z[f"curve{i}_{j}"] for j in range(d["curves"])], d["style"], d["hline"], d["text"])
                 panels.append(p)
             return Thumbnail(panels)
-    except (OSError, ValueError, KeyError, EOFError):
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):  # a damaged file: made again
         return None
 
 

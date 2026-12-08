@@ -41,6 +41,7 @@ import html
 import os
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QEvent, QObject, QPoint, Qt, QThreadPool, Signal
 from qtpy.QtGui import QColor, QFont, QPalette
@@ -275,7 +276,13 @@ class SliderWidget(TextWidget):
         self._to_slider(v)
 
 
-class DropTarget:
+if TYPE_CHECKING:  # a mixin of OptionWidgets: what it uses of them
+    _DropBase = OptionWidget
+else:
+    _DropBase = object
+
+
+class DropTarget(_DropBase):
     """An input field that takes a job dragged from the list or the tree (ui/job_drag.py): one of the job's outputs
     that fits it (JobEditor.drop_choices), chosen from a menu when several do. While a job is dragged, the fields
     it fits are tinted (JobEditor.show_drag)."""

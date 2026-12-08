@@ -339,7 +339,8 @@ class Pipeliner:
                 raise PipelinerError(f"{e}\n\n{_in_trash(job)}") from e
             # deleting the new job would replace the old one in Trash/: keep it aside meanwhile
             old = self.project_dir / TRASH_DIR / job.rstrip("/")
-            aside = old.with_name(old.name + ".overwritten")
+            # a name of its own: shutil.move into a folder left by an earlier failure would nest the job in it
+            aside = old.with_name(f".{old.name}.overwritten-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}")
             shutil.move(str(old), str(aside))
             ops.delete(job, keep_place=True)  # and the old job back in its place (see overwrite_job)
             shutil.rmtree(old, ignore_errors=True)

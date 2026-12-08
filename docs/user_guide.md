@@ -243,7 +243,10 @@ polling interval (Preferences, or `--poll`), and views of running jobs read new 
   program on the GPU is not waited for. Such a job shows
   "Scheduled · waiting for a GPU", its run says which GPUs it waits for in the Overview, and Job → Stop
   runs… stops it (the job stays Scheduled). It starts when the GPUs are free, also when cryo-savanna is
-  closed. The locks are files in `/tmp/cryo-savanna-gpu-locks/` (else in
+  closed. A run takes nothing while an input file of its first job is not there yet ("waiting for input"). It
+  gives up, and says why in its log, once that input's job has ended (succeeded, failed or aborted) without
+  writing it and nothing on this machine runs that job again or is queued to. The job stays Scheduled.
+  The locks are files in `/tmp/cryo-savanna-gpu-locks/` (else in
   `~/.cache/cryo-savanna/`), released when the run's processes end, so nothing is left to clean up.
 - **Local thread queue** (Preferences, on by default): jobs that run on this machine (not sent to a queue)
   and have "Number of MPI procs" or "Number of threads" take MPI procs × threads of a limit (all logical CPUs of
@@ -368,6 +371,11 @@ The command comes from Preferences → Download command. By default
 `rsync -avP {user}@{host}:{path} .`, with your login name and this machine's name. Symbolic links are
 followed. On XQuartz, the X11 clipboard reaches the
 Mac's when "Enable syncing" is on (XQuartz → Settings → Pasteboard, the default).
+
+Paths with a space, a quote or other characters a shell treats specially are quoted for your terminal,
+but rsync older than 3.2.4 (macOS's own rsync too) and scp in legacy mode hand `host:path` to the
+cluster's shell, which reads such a path again: the copy fails, or, with `$`, `` ` ``, `;` and the like in a
+file name, runs part of it as a command there. cryo-savanna warns before it copies such a command.
 
 ## Selecting classes and tilt images
 

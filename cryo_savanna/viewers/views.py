@@ -650,12 +650,13 @@ class FilesView(QWidget):
         folders = [p + os.sep for p in picked if os.path.isdir(p)]
         return [p for p in picked if not any(p.startswith(f) for f in folders)]
 
-    def copy_download_command(self, paths: list[str] | None = None) -> str:
+    def copy_download_command(self, paths: list[str] | None = None) -> str | None:
         """Put the download command of these files (default: the selected ones; none: the job's folder) on the
-        clipboard; returns it."""
+        clipboard; returns it (None: not copied, the user cancelled at the warning about unsafe paths)."""
         paths = paths if paths is not None else self.selected_paths()
-        text = download.copy_command(paths or [self.project_dir / self.job])
-        QToolTip.showText(QCursor.pos(), f"Copied to the clipboard:\n{text}", self)
+        text = download.copy_command(paths or [self.project_dir / self.job], self)
+        if text is not None:
+            QToolTip.showText(QCursor.pos(), f"Copied to the clipboard:\n{text}", self)
         return text
 
     def _context_menu(self, pos) -> None:

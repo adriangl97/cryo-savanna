@@ -10,6 +10,7 @@ Which workspace is shown is this window's alone, and each project opens on "All 
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 
 from qtpy.QtCore import QObject, Signal
 from qtpy.QtWidgets import QAction, QComboBox, QInputDialog, QMenu, QMessageBox, QWidget
@@ -27,6 +28,11 @@ def _add(menu: QMenu, text: str, slot: Callable[[bool], object]) -> QAction:
     a = menu.addAction(text)
     a.triggered.connect(lambda checked=False: slot(checked))
     return a
+
+
+def _then(fn: Callable[..., object], *args: object) -> Callable[[bool], object]:
+    """A menu slot calling ``fn(*args)`` (the action's checked state left out)."""
+    return lambda _checked: fn(*args)
 
 
 class WorkspaceControls(QObject):
@@ -121,7 +127,9 @@ class WorkspaceControls(QObject):
         data = self.combo.itemData(index)
         if data in (_NEW, _RENAME, _DELETE):
             self._select_in_combo()  # an action, not a workspace: the one shown stays chosen
-            {_NEW: self.new_workspace, _RENAME: self.rename_workspace, _DELETE: self.delete_workspace}[data]()
+            actions: dict[str, Callable[[], object]] = {_NEW: self.new_workspace, _RENAME: self.rename_workspace,
+                                                         _DELETE: self.delete_workspace}
+            actions[data]()
             return
         name = None if data == _ALL else data
         if name != self._active:
@@ -140,7 +148,7 @@ class WorkspaceControls(QObject):
         delete.setEnabled(has and bool(self._names))
         m.addSeparator()
         for name in (None, *self._names):
-            a = _add(m, name or ALL_JOBS, lambda _, n=name: self.show_workspace(n))
+            a = _add(m, name or ALL_JOBS, _then(self.show_workspace, name))
             a.setCheckable(True)
             a.setChecked(name == self._active)
 
@@ -162,7 +170,8 @@ class WorkspaceControls(QObject):
         name, ok = QInputDialog.getText(self.parent_widget, "New workspace", f"Name of the new workspace{what}:")
         if not ok:
             return None
-        made = self._do("New workspace", lambda: self.store.create(name, jobs or ()))
+        store = self.store
+        made = self._do("New workspace", lambda: store.create(name, jobs or ()))
         if made is not None:
             self.message.emit(f"Workspace “{made}” made" + (f" with {len(jobs)} job(s)." if jobs else
                               ": Job → Workspaces puts jobs in it."))
@@ -171,14 +180,15 @@ class WorkspaceControls(QObject):
         return made
 
     def rename_workspace(self) -> None:
-        old = self._ask_which("Rename workspace", "rename") if self.store is not None else None
-        if old is None:
+        store = self.store
+        old = self._ask_which("Rename workspace", "rename") if store is not None else None
+        if store is None or old is None:
             return
         new, ok = QInputDialog.getText(self.parent_widget, "Rename workspace", f"New name of “{old}”:", text=old)
         if not ok or new.strip() == old:
             return
         def rename() -> str:
-            made = self.store.rename(old, new)
+            made = store.rename(old, new)
             if self._active == old:
                 self._active = made  # still shown, by its new name (its jobs are the same)
             return made
@@ -187,8 +197,9 @@ class WorkspaceControls(QObject):
             self.message.emit(f"Workspace “{old}” renamed “{made}”.")
 
     def delete_workspace(self) -> None:
-        name = self._ask_which("Delete workspace", "delete") if self.store is not None else None
-        if name is None:
+        store = self.store
+        name = self._ask_which("Delete workspace", "delete") if store is not None else None
+        if store is None or name is None:
             return
         if QMessageBox.question(self.parent_widget, "Delete workspace",
                                 f"Delete the workspace “{name}”?\n\nIts jobs stay in the project "
@@ -197,7 +208,7 @@ class WorkspaceControls(QObject):
         shown = self._active == name
         if shown:
             self._active = None  # not "deleted in another window"
-        if self._do("Delete workspace", lambda: self.store.delete(name)) is None:
+        if self._do("Delete workspace", lambda: store.delete(name)) is None:
             self._active = name if shown else self._active
             return
         self.message.emit(f"Workspace “{name}” deleted; its jobs stay in the project.")
@@ -216,7 +227,7 @@ class WorkspaceControls(QObject):
         groups = self.store.all()  # not the snapshot's: a change just made is not in it yet
         mine = {n for n, jobs in groups.items() if job in jobs}
         for name in self._names:
-            a = _add(m, name, lambda on, n=name: self.put(n, [job], on))
+            a = _add(m, name, partial(self.put, name, [job]))
             a.setCheckable(True)
             a.setChecked(name in mine)
             a.setToolTip(f"{'Take' if name in mine else 'Put'} {label} {'out of' if name in mine else 'in'} “{name}”")
@@ -226,7 +237,7 @@ class WorkspaceControls(QObject):
         add = m.addMenu(f"Add with downstream jobs ({len(down)})")
         add.setToolTipsVisible(True)
         for name in self._names:
-            _add(add, name, lambda _, n=name: self.put(n, down, True))
+            _add(add, name, _then(self.put, name, down, True))
         if self._names:
             add.addSeparator()
         _add(add, "New workspace…", lambda _: self.new_workspace(down))
@@ -234,15 +245,16 @@ class WorkspaceControls(QObject):
         remove = m.addMenu("Remove with downstream jobs")
         remove.setEnabled(bool(having))
         for name in having:
-            _add(remove, name, lambda _, n=name: self.put(n, down, False))
+            _add(remove, name, _then(self.put, name, down, False))
         m.addSeparator()
         _add(m, "New workspace with this job…", lambda _: self.new_workspace([job]))
 
     def put(self, name: str, jobs: list[str], on: bool) -> None:
         """Put ``jobs`` in workspace ``name``, or take them out of it."""
-        if self.store is None or not jobs:
+        store = self.store
+        if store is None or not jobs:
             return
-        if self._do("Workspace", lambda: (self.store.add if on else self.store.remove)(name, jobs)) is None:
+        if self._do("Workspace", lambda: (store.add if on else store.remove)(name, jobs)) is None:
             return
         what = jobs[0].rstrip("/") if len(jobs) == 1 else f"{len(jobs)} jobs"
         self.message.emit(f"{what} {'put in' if on else 'taken out of'} “{name}”.")

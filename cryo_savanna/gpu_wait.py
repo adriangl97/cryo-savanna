@@ -9,7 +9,10 @@ command that keeps them.
 
 Inputs. Nothing is taken while one of the ``--input`` files (those of the run's first job, relative to the
 directory it runs in) is not there yet: RELION's pipeliner would wait for them (every 60 s) holding what the run
-took, and the job that writes them, in another run, could be waiting for those very threads or GPUs.
+took, and the job that writes them, in another run, could be waiting for those very threads or GPUs. The wait ends
+with an error once a missing input will not come: its job has ended (RELION_JOB_EXIT_SUCCESS, _FAILURE or _ABORTED
+in its directory) without writing it, and no process on this machine runs that job or is queued to run it again
+(``--RunJobs`` names it, or it is where a process writes: ``--o`` or ``>>``), at two looks in a row.
 
 GPUs. Each GPU has a lock file in <dir> (``gpu-<id>.lock``, the id as CUDA_VISIBLE_DEVICES names it, else its
 number). While it waits, a GPU also counts as busy when a RELION job computes on it without a lock (one started
@@ -41,6 +44,7 @@ import errno
 import fcntl
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -87,20 +91,49 @@ def lock_path(lock_dir, gpu):
     return os.path.join(lock_dir, "gpu-%s.lock" % "".join(c if c.isalnum() or c in "-_" else "_" for c in gpu))
 
 
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def open_lock(path, flags):
+    """A lock file of the shared folder, opened without following a symbolic link, and only when it is a plain
+    file with one name. Every user of the machine can put files into that folder: a link there named like a lock
+    file must not make this process open, truncate or chmod a file of its own user's elsewhere (~/.bashrc)."""
+    fd = os.open(path, flags | _NOFOLLOW, 0o666)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise OSError(errno.ELOOP, "not a plain lock file (a link to another file?): remove it", path)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def share_lock(fd):
+    """A lock file of this user's made writable by every user of the machine (the umask may have taken that away);
+    ``fd`` from open_lock (a plain file with one name)."""
+    try:
+        st = os.fstat(fd)
+        if st.st_uid == os.getuid() and st.st_mode & 0o777 != 0o666:
+            os.fchmod(fd, 0o666)
+    except OSError:
+        pass
+
+
 def try_lock(lock_dir, gpus):
     """File descriptors holding the locks of all ``gpus``, or None (and nothing held) when one is taken."""
     held = []  # type: list[int]
     for gpu in sorted(gpus):
         path = lock_path(lock_dir, gpu)
         try:
-            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+            fd = open_lock(path, os.O_RDWR | os.O_CREAT)
         except PermissionError:  # made by another user before files were made writable by all: lockable all the same
-            fd = os.open(path, os.O_RDONLY)
-        try:
-            if os.fstat(fd).st_uid == os.getuid() and os.fstat(fd).st_mode & 0o777 != 0o666:
-                os.fchmod(fd, 0o666)  # the umask took write access away: every user of the machine opens it
+            fd = open_lock(path, os.O_RDONLY)
         except OSError:
-            pass
+            for h in held:
+                os.close(h)
+            raise
+        share_lock(fd)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
@@ -151,10 +184,11 @@ def flock_held(paths, text=None):
 def holder(lock_dir, gpu):
     """What the lock file of a GPU says holds it (the label written by the run holding it)."""
     try:
-        with open(lock_path(lock_dir, gpu)) as fh:
-            return fh.read().strip()
+        fd = open_lock(lock_path(lock_dir, gpu), os.O_RDONLY)
     except OSError:
         return ""
+    with os.fdopen(fd, errors="replace") as fh:
+        return fh.read(4096).strip()
 
 
 def _nvidia_smi(args):
@@ -339,7 +373,7 @@ def held_threads(lock_dir, clean=False):
     looked = None if clean else flock_held([path for _, path in found])
     for m, path in found:
         try:
-            fd = os.open(path, os.O_RDONLY)
+            fd = open_lock(path, os.O_RDONLY)
         except OSError:
             continue
         try:
@@ -403,12 +437,8 @@ def threads_in_use(lock_dir, table, clean=False, ended=None):
 
 def _mutex(lock_dir):
     path = os.path.join(lock_dir, THREAD_MUTEX)
-    fd = os.open(path, os.O_RDONLY | os.O_CREAT, 0o666)
-    try:
-        if os.fstat(fd).st_uid == os.getuid():
-            os.fchmod(fd, 0o666)  # every user of the machine takes it (flock needs no write access)
-    except OSError:
-        pass
+    fd = open_lock(path, os.O_RDONLY | os.O_CREAT)
+    share_lock(fd)  # every user of the machine takes it (flock needs no write access)
     fcntl.flock(fd, fcntl.LOCK_EX)
     return fd
 
@@ -461,14 +491,73 @@ def missing_inputs(inputs):
     return [f for f in inputs if not os.path.exists(f)]
 
 
+class InputLost(Exception):
+    """A missing input whose job has ended without writing it (and nothing runs it again)."""
+
+
+EXIT_FILES = ("RELION_JOB_EXIT_SUCCESS", "RELION_JOB_EXIT_FAILURE", "RELION_JOB_EXIT_ABORTED")
+_JOB_OF = re.compile(r"^(?:\./)?([^/]+/job\d{3,}/)")
+
+
+def producer(path):
+    """The job directory (Type/jobNNN/) a project-relative input file is in, else None."""
+    m = _JOB_OF.match(path)
+    return m.group(1) if m else None
+
+
+def ended(job_dir):
+    """The exit file a job directory holds (it has ended), else None."""
+    for f in EXIT_FILES:
+        if os.path.exists(os.path.join(job_dir, f)):
+            return f
+    return None
+
+
+def job_pattern(names):
+    """A process that runs one of these job names, or is queued to: --RunJobs lists it, or it writes there."""
+    alt = "|".join(re.escape(n.rstrip("/")) for n in names)
+    return re.compile(r"--RunJobs\s+(?:[^\s-]\S*\s+)*?['\"]?(?:%s)/?(?:['\"\s]|$)" % alt
+                      + r"|(?:--o|--odir|\d?>>?)\s*['\"]?(?:%s)/" % alt)
+
+
+def runs_again(job_dir, table, own=None):
+    """Whether a process here (not ``own``) runs ``job_dir`` or is queued to (job_pattern), also by its real name
+    when ``job_dir`` is an alias."""
+    names = {job_dir}
+    try:
+        names.add(os.path.relpath(os.path.realpath(job_dir)) + "/")
+    except (OSError, ValueError):
+        pass
+    pattern = job_pattern(names)
+    own = os.getpid() if own is None else own
+    return any(pid != own and pattern.search(args) for pid, (_parent, args) in table().items())
+
+
+def lost_inputs(missing, table, own=None):
+    """{input: why} of the missing inputs that will not come (see the module's docstring), at this look."""
+    out = {}
+    table = _Once(table)  # one ps for all of them
+    for f in missing:
+        job = producer(f)
+        how = ended(job) if job else None
+        if how and not runs_again(job, table, own):
+            out[f] = "%s ended (%s) without writing it, and nothing runs it again" % (job.rstrip("/"), how)
+    return out
+
+
 def wait(lock_dir, gpus, label, poll_s=POLL_S, busy=None, threads=0, max_threads=0, table=process_table,
          inputs=()):
     """Wait until the files ``inputs`` are there, and all ``gpus`` and ``threads`` (of ``max_threads``) are free;
     returns the descriptors holding their locks (inheritable)."""
-    said = None
+    said, lost_before = None, {}
     while True:
         missing = missing_inputs(inputs)
         if missing:  # first: nothing is taken while the run could not start its job
+            lost = lost_inputs(missing, table)
+            gone = {f: why for f, why in lost.items() if f in lost_before}  # two looks in a row: not a run starting
+            if gone:
+                raise InputLost("; ".join("input %s will not come: %s" % kv for kv in sorted(gone.items())))
+            lost_before = lost
             text = "input %s not there yet" % ", ".join(missing)
             if text != said:
                 _say("waiting: " + text)
@@ -530,7 +619,11 @@ def main(argv):
     except OSError as e:
         print("gpu_wait.py: cannot make %s: %s" % (lock_dir, e), file=sys.stderr, flush=True)
         return 1
-    wait(lock_dir, gpus, label, threads=threads, max_threads=limit, inputs=inputs)
+    try:
+        wait(lock_dir, gpus, label, threads=threads, max_threads=limit, inputs=inputs)
+    except (OSError, InputLost) as e:
+        print("gpu_wait.py: %s" % e, file=sys.stderr, flush=True)
+        return 1
     try:
         os.execvp(cmd[0], cmd)
     except OSError as e:

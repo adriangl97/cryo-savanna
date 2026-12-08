@@ -39,6 +39,7 @@ from cryo_savanna.project.failure_hints import RELION_ERROR, Diagnosis
 from cryo_savanna.jobdefs.pytom_jobs import PytomVariant, decode
 from cryo_savanna.project.jobstar import JobStar
 from cryo_savanna.project.main_inputs import MainInputs
+from cryo_savanna.project.slurm import QueueState
 from cryo_savanna.project.snapshot import ProjectSnapshot, stamp
 from cryo_savanna.results.registry import MICROGRAPHS, TABLE_PLOT, JobContext, ViewSpec, context_for, views_for
 from cryo_savanna.ui import style
@@ -90,7 +91,7 @@ class JobInfoPanel(QTabWidget):
         self.forms.catalogs[external_jobs.CLI] = None  # the CLI tools' forms need the editor's --help reader
         self._flags_pool = QThreadPool(self)
         self._flag_tasks: set[FlagsTask] = set()
-        self.queue = None  # slurm.QueueState
+        self.queue: QueueState | None = None
         self.held: dict = {}  # job -> pipeliner.Held: the jobs runs still going are to run
         self.stale: dict = {}  # job -> staleness.Stale: the finished jobs that are out of date
         self.history: dict[str, list | str] = {}  # job -> its SLURM jobs (slurm.AcctJob), or an error
