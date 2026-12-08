@@ -26,6 +26,7 @@ from cryo_savanna.jobdefs import (
     missalign_jobs,
     split_jobs,
     tomomask_jobs,
+    tomoselect_jobs,
 )
 from cryo_savanna.jobdefs.cli_catalog import CATEGORIES, describe
 from cryo_savanna.jobdefs.model import JobDefs
@@ -162,6 +163,8 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
                      for k, t in missalign_jobs.MENU_TEXT.items()]  # the alignment refined by miss-alignment
                   + [(f"hand:{k}", t, hand_jobs.DESCRIPTIONS[k], partial(self.new_hand_job, k))
                      for k, t in hand_jobs.MENU_TEXT.items()]  # rlnTomoHand of the alignment
+                  + [(f"tomoselect:{k}", t, tomoselect_jobs.DESCRIPTIONS[k], partial(self.new_tomoselect_job, k))
+                     for k, t in tomoselect_jobs.MENU_TEXT.items()]  # tilt series or tomograms left out
                   + [(f"membrain:{k}", t, membrain_jobs.DESCRIPTIONS[k], partial(self.new_membrain_job, k))
                      for k, t in membrain_jobs.MENU_TEXT.items()],  # membranes in the tomograms
                   [(f"split:{k}", t, split_jobs.DESCRIPTIONS[k], partial(self.new_split_job, k))

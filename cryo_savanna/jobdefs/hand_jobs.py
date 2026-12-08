@@ -202,3 +202,11 @@ def newest_input(pipeline: Pipeline) -> dict[str, str]:
                 (name.endswith("aligned_tilt_series.star") or name.endswith("tomograms.star")):
             return {"in_tiltseries": name}
     return {}
+
+
+def expected_outputs(js: JobStar, job: str, pipeline: Pipeline | None = None) -> list[tuple[str, str]]:
+    """What a defocus handedness job always writes when it succeeds (hand_runner.write_outputs): its input set,
+    under the input's name, with rlnTomoHand (the other sets of the input's directory come when the job ends)."""
+    star = hand_main_input(js)
+    out = [(H.output_star(job, star), H.NODE_TILT_SERIES)] if star else []
+    return [(p.replace(os.sep, "/"), t) for p, t in out]

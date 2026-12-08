@@ -162,7 +162,8 @@ polling interval (Preferences, or `--poll`), and views of running jobs read new 
 - **Additional external jobs** (New job → Other programs, and the menu bar): programs that are not RELION's, run as External
   jobs and in the pipeline like any job. See [pytom template matching](#pytom-template-matching),
   [Tomogram masks](#tomogram-masks-for-pytom), [AreTomo3](#aretomo3-tilt-series-alignment-and-reconstruction),
-  [Defocus handedness](#defocus-handedness-rlntomohand-from-ctf-patches), [Split off zero-weight particles](#split-off-zero-weight-particles) and
+  [Defocus handedness](#defocus-handedness-rlntomohand-from-ctf-patches),
+  [Select tomograms / tilt series](#select-tomograms--tilt-series), [Split off zero-weight particles](#split-off-zero-weight-particles) and
   [CryoSPARC particles to RELION](#cryosparc-particles-to-relion-pyem-csparc2star).
 - **Queue:** "Submit to queue" uses the queue settings of the loaded RELION module (RELION_QSUB_*).
   On a SLURM cluster the list shows each queued job's state (queued and why, or running where and
@@ -740,6 +741,11 @@ connected components (`membrain components`) and skeletons again. Score maps are
 applied, **Delete score maps…** deletes them (it refuses while a new threshold is still to be applied) and
 switches *Store score maps?* off in the job, so that a Continue does not segment everything again to write
 them.
+
+### Select tomograms / tilt series
+
+**Additional external jobs → Select tomograms / tilt series** 
+Select tilt series or tomograms using the tomogram or tilt series viewer.
 
 ### Split off zero-weight particles
 

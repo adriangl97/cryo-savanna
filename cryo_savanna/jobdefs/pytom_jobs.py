@@ -629,3 +629,17 @@ def last_settings(project_dir: Path, pipeline: Pipeline | None, kind: str,
         return {k: own[k] for k in ("cuda_module", "pytom_env", "conda") if k in own}
     return {}
 
+
+def expected_outputs(js: JobStar, job: str, pipeline: Pipeline | None = None) -> list[tuple[str, str]]:
+    """The outputs a matching job always writes when it succeeds, as pytom_runner.run_match lists them: declared
+    when the job is added, so jobs scheduled after it can take them (jobdefs/external_jobs.py)."""
+    o, _ = decode(js.options.get("other_args", ""))
+    out = [(job + R.SUMMARY, R.NODE_SUMMARY)]
+    if o.get("do_prep_template") == "Yes":
+        out.append((job + "template.mrc", R.NODE_TEMPLATE))
+    if o.get("mask_source") == R.MASK_CREATE or o.get("do_prep_mask") == "Yes":
+        out.append((job + "mask.mrc", R.NODE_MASK))
+    if o.get("do_extract") == "Yes":
+        out += [(job + f, t) for f, t in ((R.PARTICLES, R.NODE_PARTICLES), (R.OPTIMISATION_SET, R.NODE_OPTIMISATION),
+                                          (R.CANDIDATES, R.NODE_CANDIDATES), (R.THRESHOLDS, R.NODE_THRESHOLDS))]
+    return out

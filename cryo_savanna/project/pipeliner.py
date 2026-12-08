@@ -250,6 +250,7 @@ class Pipeliner:
             raise PipelinerError("relion_pipeliner did not add the job (no new job in the pipeline)")
         warnings = [line.strip() for line in r.stderr.splitlines() if "WARNING" in line]
         job = new[-1]
+        self._declare_outputs(job, jobstar, after)
         if refs:
             references.write(self.project_dir, job, refs)
             if job != predicted:  # another job took that directory meanwhile: name the list where it is
@@ -367,6 +368,18 @@ class Pipeliner:
             tomo_select.complete(self.project_dir, job)
         except (OSError, ValueError, RuntimeError):  # (LockError, OpsError)
             pass
+
+    def _declare_outputs(self, job: str, jobstar: JobStar, pipeline: Pipeline | None = None) -> list[str]:
+        """The outputs a job of cryo-savanna's own forms always writes, in the pipeline now (jobdefs/external_jobs.py):
+        RELION adds an External job's outputs only when it ends, and a job scheduled after it could not take them
+        until then. A failure here does not fail the add: the outputs still come when the job ends."""
+        if external_jobs.kind_of(jobstar) is None:
+            return []
+        try:
+            outputs = external_jobs.expected_outputs(jobstar, job, pipeline or Pipeline.read(self.project_dir))
+            return PipelineOps(self.project_dir).declare_outputs(job, outputs) if outputs else []
+        except (OSError, ValueError, RuntimeError):  # (LockError, OpsError)
+            return []
 
     def _runner_for(self, jobstar: JobStar) -> None:
         """A job made from one of cryo-savanna's own forms (a CLI tool, pytom, AreTomo3, tomogram masks) runs
@@ -529,6 +542,7 @@ class Pipeliner:
         jobstar.is_continue = True
         self._runner_for(jobstar)
         jobstar.write(self.project_dir / job / "job.star")
+        self._declare_outputs(job, jobstar)  # what the changed options write too (pytom's extraction, now on)
         return self.run([job], **run_args)
 
     # ------------------------------------------------------------------ runs still going

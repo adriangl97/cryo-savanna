@@ -408,3 +408,15 @@ def newest_inputs(pipeline: Pipeline, kind: str) -> dict[str, str]:
         if kind == INFER and "model_run" not in out and name.endswith(M.MODELS):
             out.update(model_run=name, model_source=M.TRAINED)
     return out
+
+
+def expected_outputs(js: JobStar, job: str, pipeline: Pipeline | None = None) -> list[tuple[str, str]]:
+    """What a miss-alignment job always writes when it succeeds (missalign_runner.run_job): the aligned tilt-series
+    set (RELION input), a train job's models, and its summary."""
+    o, _ = decode(js.options.get("other_args", ""))
+    out = []
+    if (o.get("input_kind") or M.RELION_INPUT) == M.RELION_INPUT:
+        out.append((job + M.OUT_SET, M.NODE_TILT_SERIES))
+    if missalign_kind_of(js) == M.TRAIN:
+        out.append((job + M.MODELS, M.NODE_MODELS))
+    return out + [(job + M.SUMMARY, M.NODE_SUMMARY)]

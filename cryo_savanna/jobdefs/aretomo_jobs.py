@@ -400,3 +400,16 @@ def save_align_z(project_dir: Path, job: str, per_series: dict[str, int],
         text += " " + " ".join(other)
     js.options["other_args"] = text
     js.write(Path(project_dir) / job / "job.star")
+
+
+def expected_outputs(js: JobStar, job: str, pipeline: Pipeline | None = None) -> list[tuple[str, str]]:
+    """What an AreTomo3 job always writes when it succeeds (aretomo_runner.run_align): its summary, its tomograms
+    when it reconstructs, its aligned tilt series when AreTomo3 aligns (with the input's alignment, only when a tilt
+    axis is rotated: that one comes when the job ends)."""
+    o, _ = decode(js.options.get("other_args", ""))
+    out = []
+    if o.get("alignment", "") != A.ALIGN_INPUT:
+        out.append((job + A.ALIGNED, A.NODE_ALIGNED))
+    if A.reconstruct(o):
+        out.append((job + A.TOMOGRAMS, A.NODE_TOMOGRAMS))
+    return out + [(job + A.SUMMARY, A.NODE_SUMMARY)]

@@ -16,6 +16,7 @@ from cryo_savanna import (
     pytom_runner,
     runner_common,
     split_runner,
+    tomoselect_runner,
 )
 from cryo_savanna.jobdefs import (
     aretomo_jobs,
@@ -26,12 +27,13 @@ from cryo_savanna.jobdefs import (
     runner_files,
     split_jobs,
     tomomask_jobs,
+    tomoselect_jobs,
 )
 
 RUNNERS = [(pytom_jobs, "pytom_runner.py", "match"), (aretomo_jobs, "aretomo_runner.py", "align"),
            (tomomask_jobs, "mask_runner.py", "masks"), (split_jobs, "split_runner.py", "zero_weights"),
            (membrain_jobs, "membrain_runner.py", "segment"), (csparc_jobs, "csparc_runner.py", "csparc2star"),
-           (hand_jobs, "hand_runner.py", "hand")]
+           (hand_jobs, "hand_runner.py", "hand"), (tomoselect_jobs, "tomoselect_runner.py", "select")]
 
 
 @pytest.mark.parametrize("jobs, runner, mode", RUNNERS)
@@ -87,7 +89,7 @@ def test_each_runner_says_its_own_name(capsys):
     for module, who in ((pytom_runner, "pytom"), (aretomo_runner, "AreTomo3"), (mask_runner, "tomogram masks"),
                         (split_runner, "split particles"), (membrain_runner, "membrain-seg"),
                         (csparc_runner, "csparc2star"),
-                        (hand_runner, "defocus handedness")):
+                        (hand_runner, "defocus handedness"), (tomoselect_runner, "tomogram selection")):
         runner_common.WHO = module.WHO
         module.say("hello")
         assert capsys.readouterr().out == f" ++++ {who}: hello\n"

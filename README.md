@@ -115,6 +115,7 @@ and can be used interchangeably, even at the same time, on the same project.
   - Defocus handedness (rlnTomoHand) of aligned tilt series: CTFFIND fits the defocus of patches of the
   tilted images, and its change with depth in the alignment's geometry (RELION's own model) gives the
   sign.
+  - Select tomograms / tilt series: chosen in the tomogram or tilt-series viewer.
   - miss-alignment deep-learning tilt-series alignment (from its own conda environment), in two jobs:
   training models on the data set, or inference with easymode's pretrained models or a training job's.
   RELION 5 tilt series are converted to Warp's and the alignment written back as a RELION 5 tilt-series set;
@@ -225,7 +226,9 @@ which runs pyem's `csparc2star.py` from the conda environment named in the job. 
 through `cryo_savanna/hand_runner.py` (copied as `.cryo-savanna/hand_runner.py`), which runs the CTFFIND
 executable named in the job. miss-alignment's training and inference jobs run through
 `cryo_savanna/missalign_runner.py` (copied as `.cryo-savanna/missalign_runner.py`), which runs `miss-alignment`
-from the conda environment named in the job: cryo-savanna does not include or import miss-alignment. All of them
+from the conda environment named in the job: cryo-savanna does not include or import miss-alignment. Selections
+of tilt series or tomograms run through `cryo_savanna/tomoselect_runner.py` (copied as
+`.cryo-savanna/tomoselect_runner.py`), which only reads and writes STAR files. All of them
 import the helpers they
 share from `cryo_savanna/runner_common.py`, copied with them as `.cryo-savanna/runner_common.py`.
 

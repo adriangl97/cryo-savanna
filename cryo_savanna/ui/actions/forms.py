@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """New, clone, continue and overwrite jobs, and what happens when the job editor submits one: RELION's job
 types, the CLI tools (jobdefs/cli_tools.py) and cryo-savanna's own External jobs (pytom, AreTomo3, tomogram
-masks, zero-weight particle splits, MemBrain-seg, csparc2star, defocus handedness, miss-alignment:
-jobdefs/external_jobs.py)."""
+masks, zero-weight particle splits, MemBrain-seg, csparc2star, defocus handedness, miss-alignment, tomogram
+selection: jobdefs/external_jobs.py)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from cryo_savanna.jobdefs import (
     missalign_jobs,
     split_jobs,
     tomomask_jobs,
+    tomoselect_jobs,
 )
 from cryo_savanna.jobdefs.cli_tools import CliVariant
 from cryo_savanna.jobdefs.model import JobVariant
@@ -166,6 +167,21 @@ class FormActions(_Base):
         self._edit(variant.program, self.editor.new_job, variant, values,
                    f"{variant.description}. Runs as a RELION External job; the masks are then drawn in its "
                    "Masks view.")
+
+    def new_tomoselect_job(self, kind: str = tomoselect_jobs.SELECT) -> None:
+        """A selection of tilt series or tomograms: the form, with the selected job's set (else the newest one)."""
+        try:
+            variant = self.tomoselect.variant(kind)
+        except RelionEnvError as e:
+            self._env_error("Select tomograms", e)
+            return
+        values = variant.default_values(self.env)
+        pipeline = self.snapshot.pipeline if self.snapshot is not None else None
+        if pipeline is not None:
+            values.update(tomoselect_jobs.input_of(pipeline, self.current) or tomoselect_jobs.newest_input(pipeline))
+        self._edit(variant.program, self.editor.new_job, variant, values,
+                   f"{variant.description}. Runs as a RELION External job; the tilt series to keep are then chosen "
+                   "in its Selection view.")
 
     def new_membrain_job(self, kind: str = membrain_jobs.SEGMENT) -> None:
         """A membrain-seg job: the form, with the environment and checkpoint of the project's last one and the

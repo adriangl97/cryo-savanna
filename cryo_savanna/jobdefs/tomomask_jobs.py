@@ -152,3 +152,8 @@ def masks_job_of(folder: str, pipeline: Pipeline | None) -> str | None:
     node = f[: -len(M.MASK_DIR)] + M.LIST
     n = pipeline.nodes.get(node)
     return node if n is not None and n.producer else None
+
+
+def expected_outputs(js: JobStar, job: str, pipeline: Pipeline | None = None) -> list[tuple[str, str]]:
+    """What a mask job writes (mask_runner.run_masks): the list of its masks."""
+    return [(job + M.LIST, M.NODE_LIST)]
