@@ -15,10 +15,11 @@ and can be used interchangeably, even at the same time, on the same project.
 
 ## Screenshots
 
-<img width="3004" height="1767" alt="Screenshot 2026-11-12 at 09 51 34" src="https://github.com/user-attachments/assets/2b30a908-7f58-48a8-9f07-93e6df71dc24" />
+<img width="3034" height="1882" alt="Screenshot 2026-12-08 at 15 15 44" src="https://github.com/user-attachments/assets/0d445cee-bc94-4b51-b54e-fbaebc959760" />
 
-<img width="3003" height="1763" alt="Screenshot 2026-11-12 at 09 54 41" src="https://github.com/user-attachments/assets/494af515-e88d-439a-b890-cbf3dbf3a442" />
+<img width="2120" height="1700" alt="Screenshot 2026-12-08 at 15 16 48" src="https://github.com/user-attachments/assets/95b963e4-4501-4f2a-a17d-39bfbabc5e3e" />
 
+<img width="2966" height="1836" alt="Screenshot 2026-12-08 at 15 18 53" src="https://github.com/user-attachments/assets/d02b508c-c317-473b-ab95-2f940f64e977" />
 
 
 ## What it adds compared to RELION's GUI
