@@ -37,7 +37,7 @@ from cryo_savanna.jobdefs.pytom_jobs import (
     _yn,
     add_running_tab,
     decode,
-    encode,
+    encode_with,
 )
 from cryo_savanna.project.jobstar import JobStar
 from cryo_savanna.project.pipeline import Pipeline
@@ -288,10 +288,7 @@ def _options(project_dir: Path, job: str) -> tuple[JobStar, dict[str, str], list
 
 
 def _write_options(project_dir: Path, job: str, js: JobStar, own: dict[str, str], other: list[str]) -> None:
-    text = encode(own, list(own))
-    if other:
-        text += " " + " ".join(other)
-    js.options["other_args"] = text
+    js.options["other_args"] = encode_with(own, other)
     js.write(Path(project_dir) / job / "job.star")
 
 

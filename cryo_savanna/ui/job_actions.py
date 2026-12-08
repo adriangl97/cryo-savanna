@@ -216,8 +216,9 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
         """Put the command fetching the selected job's folder on the clipboard (ui/download.py)."""
         if self.project_dir is None or not self.current:
             return
-        text = download.copy_command([self.project_dir / self.current])
-        self.window.statusBar().showMessage(f"Copied to the clipboard: {text}", 15000)
+        text = download.copy_command([self.project_dir / self.current], self.window)
+        if text is not None:
+            self.window.statusBar().showMessage(f"Copied to the clipboard: {text}", 15000)
 
     def update_state(self) -> None:
         """Enable what makes sense for the selected job, the project and this shell."""

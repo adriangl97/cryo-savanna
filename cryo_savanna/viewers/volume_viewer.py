@@ -36,7 +36,7 @@ from qtpy.QtWidgets import (
 from cryo_savanna.images.mrc import contrast_limits
 from cryo_savanna.images.render import framing, occupied, render, rotation
 from cryo_savanna.images.volume import Volume, colormap, load_volume, outline, projection, resolution_range, section
-from cryo_savanna.viewers.external import chimerax_script, find_chimerax, launch_chimerax
+from cryo_savanna.viewers.external import UnsafePath, chimerax_script, find_chimerax, launch_chimerax
 from cryo_savanna.viewers.tasks import TaskError, Tasks
 from cryo_savanna.stamps import stamp as _stamp
 
@@ -753,5 +753,5 @@ class VolumeViewer(QWidget):
             return
         try:
             launch_chimerax(self.chimerax, self.chimerax_command())
-        except OSError as e:
+        except (OSError, UnsafePath) as e:
             self.info.setText(f"⚠ ChimeraX: {e}")

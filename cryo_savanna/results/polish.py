@@ -89,10 +89,6 @@ def used_params(job_dir: Path, options: dict[str, str], project_dir: Path | None
     return None
 
 
-def is_training(options: dict[str, str]) -> bool:
-    return options.get("do_param_optim") == "Yes"
-
-
 # ---------------------------------------------------------------------------- per-frame weights
 
 def polish_figures(job_dir: Path) -> list[Figure]:

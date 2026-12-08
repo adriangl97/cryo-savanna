@@ -256,7 +256,7 @@ def _header(nx, ny, nz, mode, angpix):
     struct.pack_into("<3f", h, 40, nx * angpix, ny * angpix, nz * angpix)
     struct.pack_into("<3f", h, 52, 90.0, 90.0, 90.0)
     struct.pack_into("<3i", h, 64, 1, 2, 3)
-    struct.pack_into("<i", h, 104, 20140)  # nversion
+    struct.pack_into("<i", h, 108, 20140)  # NVERSION (word 28; word 27, at 104, is EXTTYP)
     h[208:212] = b"MAP "
     h[212:216] = b"\x44\x44\x00\x00"  # little-endian machine stamp
     return bytes(h)

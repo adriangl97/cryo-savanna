@@ -592,7 +592,7 @@ def tomogram_of(row, opts):
     path = row.get(col, "")
     if not path or path == "None":
         raise Usage("%s has no %s tomogram (%s)" % (row[TOMO_NAME], kind.lower(), col))
-    path = path.split(":")[0] if path.endswith(":mrc") else path
+    path = path[:-4] if path.endswith(":mrc") else path  # RELION's name:mrc (a path may hold a colon itself)
     if not os.path.isfile(path):
         raise Usage("%s: tomogram not found: %s" % (row[TOMO_NAME], path))
     return path

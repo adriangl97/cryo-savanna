@@ -116,10 +116,6 @@ def projection(vol: np.ndarray, axis: int) -> np.ndarray:
     return vol.sum(axis=axis, dtype=np.float32)
 
 
-def same_grid(a: Volume, b: Volume) -> bool:
-    return a.shape == b.shape
-
-
 def outline(mask_plane: np.ndarray, level: float = 0.5) -> np.ndarray:
     """Boolean edge of a mask plane: inside pixels with an outside neighbour."""
     inside = mask_plane > level

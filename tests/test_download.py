@@ -4,6 +4,7 @@
 job menus."""
 
 import os
+import shlex
 
 import pytest
 
@@ -94,3 +95,33 @@ def test_job_menu_copies_the_jobs_folder(qtbot, tomo_project, tmp_path):
     expected = f"rsync -avP me@login1:{os.path.realpath(tomo_project / 'Tomograms/job006')} ."
     assert QApplication.clipboard().text() == expected
     assert "Copied to the clipboard" in w.statusBar().currentMessage()
+
+
+def test_paths_are_quoted_for_where_the_template_puts_them(tmp_path):
+    p = os.path.realpath(tmp_path / "a b'c$d")
+    assert D.command([p], "scp h:{path} .") == "scp h:" + shlex.quote(p) + " ."
+    assert D.command([p], 'scp "h:{path}" .') == 'scp "h:' + p.replace("$", "\\$") + '" .'
+    assert D.command([p], "scp 'h:{path}' .") == "scp 'h:" + p.replace("'", "'\"'\"'") + "' ."
+    import subprocess
+    for tmpl in ("h:{path}", '"h:{path}"', "'h:{path}'"):  # what a real shell makes of it
+        out = subprocess.run(["/bin/sh", "-c", "printf '%s' " + D.command([p], tmpl)], capture_output=True, text=True)
+        assert out.stdout == "h:" + p
+
+
+def test_unsafe_paths_are_told_before_they_are_copied(tmp_path, monkeypatch, qtbot):
+    from qtpy.QtWidgets import QApplication
+    safe, spaced, command = tmp_path / "TS_01.mrc", tmp_path / "my file.mrc", tmp_path / "x$(rm -rf ~).mrc"
+    assert D.unsafe_paths([safe]) == []
+    assert D.unsafe_paths([safe, spaced]) == [os.path.realpath(spaced)]
+    assert "run part of the name as a command" not in D.warning(D.unsafe_paths([spaced]))
+    assert "run part of the name as a command" in D.warning(D.unsafe_paths([command]))
+    asked = []
+    monkeypatch.setattr(D, "confirm", lambda parent, text: asked.append(text) or False)
+    QApplication.clipboard().setText("before")
+    assert D.copy_command([spaced]) is None and asked
+    assert QApplication.clipboard().text() == "before"  # cancelled: nothing copied
+    monkeypatch.setattr(D, "confirm", lambda parent, text: True)
+    assert D.copy_command([spaced]) == D.command([spaced])
+    asked.clear()
+    monkeypatch.setattr(D, "confirm", lambda parent, text: asked.append(text) or False)
+    assert D.copy_command([safe]) is not None and not asked  # safe paths: no question

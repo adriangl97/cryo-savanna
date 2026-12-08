@@ -43,8 +43,9 @@ rewrites the XMLs in place. The job works in a folder of its own, <job>/warp_til
   the stack pixel size. After the last iteration the alignment is written back (from_warp) as a RELION 5
   tilt-series set, aligned_tilt_series.star with tilt_series/<name>.star (the job's output node), for RELION's
   Reconstruct tomograms and what follows. RELION 5 has one shift per tilt: miss-alignment's local refinement (an
-  image warp grid per tilt, alignment AxB) goes into the shift as the mean of its grid nodes, and what is left of
-  it (its RMS, column savannaMissAlignWarpRms of each tilt) is lost; a volume warp (AxBxCxD) is not carried over.
+  image warp grid per tilt, alignment AxB) goes into the shift as the mean of the warp over the image (the grid's
+  spline evaluated as Warp does), and what is left of it (its RMS about that mean, column savannaMissAlignWarpRms
+  of each tilt) is lost; a volume warp (AxBxCxD) is not carried over.
 
 Geometry. RELION 5 projects a point p of the tomogram (pixels) to the image as
 ``Rz(zrot)·Ry(ytilt)·Rx(xtilt)·(p − c) + shift / pixel size + int(size / 2)`` (Tomogram::setProjectionMatrix,

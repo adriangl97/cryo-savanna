@@ -494,8 +494,11 @@ def _factors(cs_name, name, cs_mic, mics, swapxy):
     """(x, y) factors from CryoSPARC's micrograph pixels to RELION's, else None."""
     shape, size = cs_mic.get("shape"), mics.size(name)
     if shape and size and len(shape) >= 2 and shape[0] and shape[1]:
-        ny, nx = shape[0], shape[1]  # CryoSPARC's location/micrograph_shape is (y, x)
-        return (size[0] / nx, size[1] / ny) if swapxy else (size[1] / ny, size[0] / nx)
+        # csparc2star.py multiplies the fractions by location/micrograph_shape: by default (swapxy) X by shape[1]
+        # and Y by shape[0] (CryoSPARC's shape is (y, x)); with --noswapxy X by shape[0] and Y by shape[1]. Each
+        # factor is RELION's size along that axis over the size csparc2star.py used for it.
+        sx, sy = (shape[1], shape[0]) if swapxy else (shape[0], shape[1])
+        return size[0] / sx, size[1] / sy
     psize, rln = cs_mic.get("psize"), mics.pixel_size(name)
     if psize and rln:
         return (psize / rln, psize / rln)

@@ -7,7 +7,9 @@ from the loaded RELION module; RELION's GUI starts it the same way for tilt-seri
 
 ChimeraX is looked for in ``$CRYO_SAVANNA_CHIMERAX``, then on PATH (``chimerax``, ``ChimeraX``), then
 in the usual macOS application folder. It gets a command script (.cxc) that opens the map at the
-level shown here, the mask as a mesh, and colours the surface by local resolution.
+level shown here, the mask as a mesh, and colours the surface by local resolution. A path that the script
+cannot hold safely (a double quote, a backslash, a semicolon or a line break: ChimeraX would read part of it
+as another command) raises ``UnsafePath`` instead.
 """
 
 from __future__ import annotations
@@ -45,11 +47,22 @@ def find_chimerax(environ: dict | None = None) -> str | None:
     return None
 
 
+class UnsafePath(ValueError):
+    pass
+
+
+_CXC_UNSAFE = set('"\\;\n\r')
+
+
 def chimerax_script(map_path: str, level: float | None = None, mask: str | None = None,
                     color: str | None = None, color_range: tuple[float, float] | None = None) -> str:
     """ChimeraX commands: the map as a surface, the mask as a mesh, colour by local resolution."""
     def q(p: str) -> str:
-        return '"' + str(p).replace('"', '\\"') + '"'
+        p = str(p)
+        if _CXC_UNSAFE & set(p):
+            raise UnsafePath(f"ChimeraX cannot be given this path safely (it holds a quote, a backslash, a "
+                             f"semicolon or a line break): {p!r}")
+        return '"' + p + '"'
     lines = [f"open {q(map_path)}", "volume #1 style surface" + (f" level {level:.6g}" if level is not None else "")]
     n = 1
     if mask:

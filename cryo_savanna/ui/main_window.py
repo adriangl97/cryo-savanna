@@ -887,7 +887,7 @@ class MainWindow(QMainWindow):
             self._queue_busy = False
             if isinstance(result, Exception):
                 result = QueueState(available=True, error=str(result), checked_at=time.time())
-            shown = {self.current, *self.job_windows} - {None}
+            shown = {j for j in (self.current, *self.job_windows) if j is not None}
             before = {job: style.queue_entry(self.queue_state, job) for job in shown}
             self._show_queue(result)
             for job in shown:

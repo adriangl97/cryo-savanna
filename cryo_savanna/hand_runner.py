@@ -389,7 +389,7 @@ def write_patch(image, out, x0, y0, size):
     struct.pack_into("<3f", h, 40, size * a, size * a, a)
     struct.pack_into("<3f", h, 52, 90.0, 90.0, 90.0)
     struct.pack_into("<3i", h, 64, 1, 2, 3)
-    struct.pack_into("<i", h, 104, 20140)
+    struct.pack_into("<i", h, 108, 20140)  # NVERSION (word 28; word 27, at 104, is EXTTYP)
     h[208:212] = b"MAP "
     h[212:216] = b"\x44\x44\x00\x00"
     tmp = "%s.%d.tmp" % (out, os.getpid())

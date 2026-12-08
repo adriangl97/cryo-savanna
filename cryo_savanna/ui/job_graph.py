@@ -751,7 +751,7 @@ class JobGraphView(QGraphicsView):
             for edge in self.edges:  # the links keep a colour
                 edge.set_highlight(edge.highlighted)
 
-    def set_dimmed(self, visible: set[str] | None, outside: set[str] = frozenset()) -> None:
+    def set_dimmed(self, visible: set[str] | None, outside: set[str] | frozenset[str] = frozenset()) -> None:
         """Fade jobs not in ``visible`` (the tree filter); None shows everything normally. ``outside``: visible jobs
         shown only as the ancestors of the jobs of a workspace, half faded."""
         def opacity(name: str) -> float:
@@ -1060,9 +1060,10 @@ class JobGraphView(QGraphicsView):
         if not self._lifted:
             return
         for e in sorted(self._lifted, key=lambda e: e.highlighted):  # under the cards, highlighted ones on top
-            if e.shown and e.lifted[0].controlPointRect().adjusted(-8, -8, 8, 8).intersects(rect):
+            lifted = e.lifted
+            if e.shown and lifted is not None and lifted[0].controlPointRect().adjusted(-8, -8, 8, 8).intersects(rect):
                 p.setOpacity(e.opacity())
-                e.draw(p, *e.lifted)
+                e.draw(p, *lifted)
         p.setOpacity(1.0)
 
     def drawForeground(self, p: QPainter, rect: QRectF) -> None:
