@@ -50,6 +50,7 @@ SVG_PLOTS = "svg_plots"  # the plots a program wrote as SVG files (pytom)
 TOMO_MASKS = "tomo_masks"  # tomogram masks: drawn interactively on the tomograms
 MEMBRAIN_SCORES = "membrain_scores"  # membrain-seg: score maps over the tomograms, thresholds per tomogram
 HAND_PLOTS = "hand_plots"  # defocus handedness: patch defocus against depth, per tilt series and over all
+TOMO_SELECTION = "tomo_selection"  # tilt series / tomograms kept or discarded, chosen interactively
 FILES = "files"  # every file of the job: STAR tables, images, stacks
 
 
@@ -276,11 +277,28 @@ def _hand_views(ctx: JobContext, kind: str, add, add_maps) -> None:
     add(HAND_PLOTS, "Handedness", job=ctx.name)
 
 
+def _missalign_views(ctx: JobContext, kind: str, add, add_maps) -> None:
+    """miss-alignment jobs (jobdefs/missalign_jobs.py): the final loss of each tilt series by iteration, from the
+    miss_alignment.star the job rewrites as iterations finish (so it shows while it runs), first as the mean loss of
+    each iteration; its RELION tilt-series set gets the usual view."""
+    from cryo_savanna import missalign_runner as A
+    summary = ctx.name + A.SUMMARY
+    if ctx.exists(summary):
+        add(TABLE_PLOT, "Losses", star=summary, block="losses", columns=[A.COL_ITER, A.COL_LOSS],
+            scatter=(A.COL_ITER, A.COL_LOSS), start_scatter=True, mean=True)
+
+
+def _tomoselect_views(ctx: JobContext, kind: str, add, add_maps) -> None:
+    """Selections of tilt series or tomograms (jobdefs/tomoselect_jobs.py): the input set with the tilt series
+    kept and discarded, chosen there; the set the job wrote gets the usual view."""
+    add(TOMO_SELECTION, "Selection", job=ctx.name)
+
+
 # The viewers of the External jobs made from cryo-savanna's own forms, by family (jobdefs/external_jobs.py):
 # (ctx, kind, add, add_maps). A CLI tool has none of its own: its output files get the usual ones.
 EXTERNAL_VIEWS = {"pytom": _pytom_views, "aretomo": _aretomo_views, "tomomask": _tomomask_views,
                   "split": _split_views, "membrain": _membrain_views, "csparc": _csparc_views,
-                  "hand": _hand_views}
+                  "hand": _hand_views, "missalign": _missalign_views, "tomoselect": _tomoselect_views}
 
 
 def views_for(ctx: JobContext) -> list[ViewSpec]:

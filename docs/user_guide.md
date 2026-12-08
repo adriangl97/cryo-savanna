@@ -54,6 +54,41 @@ sent, so a slow connection stays usable.
   **Job → Star** (Ctrl+B, or right-click) marks a job with ★ in the list and on its card in the tree;
   the ★ toggle in the filter row shows only the starred jobs and the jobs they come from. Stars are saved in the project
   (`.cryo-savanna/stars.json`, for everyone who opens it; with `--readonly`, for the session only).
+- **Thumbnails on the tree's cards**: under the text of each running or finished job's card, a small
+  image or plot of what it made, read in the background and kept in the image cache (Preferences → Job
+  tree thumbnails: always shown by default; Automatic leaves them out over a remote X11 display, where
+  they make panning and zooming the tree slower). A card shows as many as fit its width, at least three. A running job's
+  thumbnail follows it (at most every 20 s); scheduled, failed and aborted jobs have none.
+
+  | Job | Thumbnail |
+  |---|---|
+  | Import (micrographs) | the first micrograph (movies: none) |
+  | Motion correction | the newest corrected micrograph; tomography: the zero-tilt image of the newest tilt series |
+  | CTF estimation | the newest power spectrum with CTFFIND's fit (tomography: of the zero-tilt image) |
+  | Manual / Auto-picking | the newest picked micrograph with its picks |
+  | Particle extraction, Particle subtraction, csparc2star | a few particles |
+  | 2D classification | the most populated classes of the newest iteration |
+  | Subset selection | the selected class averages, most populated first (particle subsets: none) |
+  | 3D classification, Initial model | the central slice of each class, most populated first |
+  | 3D auto-refine, Reconstruct particle | central slices along X, Y and Z of the map (the newest iteration's while it runs) |
+  | Multi-body | the central slice of each body |
+  | Post-processing | the corrected FSC with the final resolution |
+  | Local resolution | the central slice coloured by local resolution |
+  | Mask creation | central slices of the input map with the mask's outline |
+  | Bayesian polishing | the newest micrograph with its particles' motion tracks |
+  | CTF refinement | the fitted aberration images, else a histogram of the defocus change |
+  | Exclude tilt images | tilts of the first tilt series across the range, the excluded ones faded |
+  | Align tilt series | the zero-tilt image of the newest tilt series |
+  | Reconstruct / Denoise tomograms, AreTomo3 | the central slice of the newest tomogram |
+  | Pick tomograms | the newest tomogram's central slice with the picks near it |
+  | Extract subtomos | the central slices of a few subtomograms |
+  | pytom | the tomogram's central slice with the extracted picks (no extraction: the score map's) |
+  | Tomogram masks | a tomogram's central slice with its mask's outline |
+  | MemBrain-seg | a tomogram's central slice with its membranes in colour |
+  | Defocus handedness | the defocus change against depth of a tilt series, with its fit |
+  | miss-alignment (train) | the mean loss over the iterations |
+  | Any other job (CLI tools, External, Join star files) | from its first output: a map's central slice, a micrograph set's first micrograph, a tomogram set's newest tomogram |
+  | Tomography CtfRefine and Frame alignment, Import tomo, Split, Select tomograms, miss-alignment (infer) | none |
 - **Workspaces** group jobs, to work on one part of a project at a time. The drop-down at the start of the filter row picks the one shown: its jobs, with the jobs
   they come from greyed in the list and faded in the tree, which is centred on them. "All jobs" shows
   every job. A job can be in any number of workspaces. **Job → Workspaces** (or right-click) puts the
@@ -162,7 +197,8 @@ polling interval (Preferences, or `--poll`), and views of running jobs read new 
 - **Additional external jobs** (New job → Other programs, and the menu bar): programs that are not RELION's, run as External
   jobs and in the pipeline like any job. See [pytom template matching](#pytom-template-matching),
   [Tomogram masks](#tomogram-masks-for-pytom), [AreTomo3](#aretomo3-tilt-series-alignment-and-reconstruction),
-  [Defocus handedness](#defocus-handedness-rlntomohand-from-ctf-patches), [Split off zero-weight particles](#split-off-zero-weight-particles) and
+  [Defocus handedness](#defocus-handedness-rlntomohand-from-ctf-patches),
+  [Select tomograms / tilt series](#select-tomograms--tilt-series), [Split off zero-weight particles](#split-off-zero-weight-particles) and
   [CryoSPARC particles to RELION](#cryosparc-particles-to-relion-pyem-csparc2star).
 - **Queue:** "Submit to queue" uses the queue settings of the loaded RELION module (RELION_QSUB_*).
   On a SLURM cluster the list shows each queued job's state (queued and why, or running where and
@@ -320,6 +356,18 @@ Each job gets the tabs that fit what it made:
 
 "Open in napari" starts RELION's own `relion_python_tomo_view`; "Open in ChimeraX" starts
 ChimeraX (from PATH, Preferences, or `$CRYO_SAVANNA_CHIMERAX`).
+
+### Downloading files to your own machine
+
+- In the Files tab: the button under the file list, or the list's right-click menu, for the files and
+  folders selected (Ctrl+click, Shift+click for several; a folder comes whole); with none selected, the
+  job's folder.
+- For a whole job: its right-click menu in the list or the tree, or Job → Copy download command.
+
+The command comes from Preferences → Download command. By default
+`rsync -avP {user}@{host}:{path} .`, with your login name and this machine's name. Symbolic links are
+followed. On XQuartz, the X11 clipboard reaches the
+Mac's when "Enable syncing" is on (XQuartz → Settings → Pasteboard, the default).
 
 ## Selecting classes and tilt images
 
@@ -625,6 +673,74 @@ tilted image each). Tilt series from one microscope and one alignment program sh
 hand: the job warns when they do not. Data with a phase plate is not supported: CTFFIND fits no phase
 shift here.
 
+### miss-alignment: deep-learning tilt-series alignment
+
+[miss-alignment](https://github.com/warpem/miss-alignment) refines the alignment of tilt series. It comes as two jobs, both RELION External jobs:
+
+- **Additional external jobs → miss-alignment: align tilt series (pretrained models)** (`miss-alignment
+  infer`) aligns with models made before: easymode's pretrained models (downloaded the first time, then
+  cached), or those of a training job.
+- **Additional external jobs → miss-alignment: train models and align tilt series** (`miss-alignment
+  train`) trains the models on the data set itself: each iteration trains a model, then aligns the tilt
+  series with it.
+
+miss-alignment does not come with cryo-savanna. Give its conda environment on the *Compute* tab
+(`miss-alignment` then runs with `conda run -n <environment>`; leave it empty when `miss-alignment` is on the
+PATH; `$CRYO_SAVANNA_MISSALIGN_ENV` sets the default, else `miss-alignment`).
+
+**Input.** miss-alignment works on Warp's tilt series, which the job keeps in its own folder,
+`warp_tiltseries/`. Either input works:
+
+- *RELION tilt series*: a RELION 5 tilt-series set with an alignment, the `aligned_tilt_series.star` of an
+  alignment job (AreTomo3, IMOD, RELION's) or a `tomograms.star`. miss-alignment refines the alignment. Each tilt series becomes a Warp XML with the same projection, its motion-corrected
+  images (`rlnMicrographName`) are linked as Warp's averages, and miss-alignment stacks them at *Stack
+  pixel size* (10 Å by default). After the last iteration the alignment is written back as a RELION 5
+  tilt-series set, `aligned_tilt_series.star` with `tilt_series/<rlnTomoName>.star`: the job's output, for
+  Reconstruct tomograms and what follows. Warp's tomogram is RELION's mirrored in Z, as when both import
+  the same AreTomo or IMOD alignment: Warp's tilt angles are RELION's. `rlnTomoHand` +1 becomes Warp's
+  *AreAnglesInverted*, −1 not inverted, as Warp's own RELION export has it. miss-alignment only uses the CTF and the hand with *Apply CTF?*.
+- *Warp tilt series*: a WarpTools `warp_tiltseries/` folder. Its XMLs are copied (the folder is never
+  changed); the stacks in its `tiltstack/` are used as they are, or, with a *Stack pixel size*, made again
+  from Warp's averages in the job's folder. The aligned XMLs in the job's `warp_tiltseries/` are the result,
+  for WarpTools (`ts_ctf`, then `ts_reconstruct`).
+
+RELION 5 keeps one shift per tilt. An iteration with a local alignment (`AxB`: a grid of shifts over each
+image) goes into the shift as its mean over the image. What is left (its RMS per tilt, column
+`savannaMissAlignWarpRms` of the per-tilt STAR files) is lost, and a volume warp (`AxBxCxD`) is not carried
+over. For those, use the Warp tilt series.
+
+The other options of the *Input* tab: only some tilt series (`rlnTomoName`s, or the XMLs' names), the size
+and thickness of the volume miss-alignment samples (empty: the tomogram's size in the set, else the image's),
+and a cross-correlation pre-alignment (`--preprocess`).
+
+**Iterations.** *Iteration schedule* is one `<downsample>:<alignment>` per iteration, separated by spaces:
+the alignment is `anchoring`, `global`, a grid `AxB` (image warp) or `AxBxCxD` (volume warp). The training
+job's default is miss-alignment's own (`3:anchoring 2:anchoring 1:global 1:global` then `1:3x3` four
+times). An inference job takes the schedule of its models when it is left empty: that of the training job,
+or the 8 iterations of the pretrained models; a schedule given has at most as many iterations as there are
+models. *Base config file* is a miss-alignment `config.yaml` whose settings the form's override (merged with
+PyYAML from miss-alignment's environment). The job writes the config it runs with as `config.yaml`.
+
+- *Training* (training job): the model architecture, an initial model (checkpoint), the loss margin,
+  learning rate and its schedule, the epochs per iteration, the batch and patch sizes.
+- *Shifts* (training job): the misalignments the training adds to tilt series (trajectories, jitter,
+  outliers, fractures): how often and how large.
+- *Alignment*: the patch size, overlap and batch size of the alignment.
+- *Compute*: *GPUs to use* (`0:1:2:3`, the local GPU queue's too). A training job trains on *Training
+  GPUs* and reconstructs on *Reconstruction workers*, both by the same numbers, and they may be the same
+  GPUs. With several training GPUs, *Disable NCCL peer-to-peer?* helps GPUs that hang in NCCL. Each
+  process runs one thread (`OMP_NUM_THREADS=1`). *Temporary folder* is miss-alignment's `TMPDIR`.
+- *Cluster*: *Cluster workers* reconstruct on SLURM jobs miss-alignment submits itself, with its
+  `MISS_CLUSTER_CONFIG` (*Cluster config*), `MISS_CLUSTER_SCRIPT` (*Cluster worker script*) and
+  `MISS_CLUSTER_VAR_<name>` (*Cluster script variables*, `name=value` separated by spaces).
+
+**Results.** Each iteration leaves its XMLs in `warp_tiltseries/iterN/`. The job writes
+`miss_alignment.star` as iterations finish: the iterations, their status and mean final loss, and the final
+loss of each tilt series in each; the job's **Losses** tab plots them. A training job also writes
+`miss_alignment_models.star` (its models and their schedule), the input of an inference job. A Continue
+starts after the last iteration finished (or at *Start at iteration*), so after a failure only the rest run. miss-alignment's log is
+`miss_alignment.log`.
+
 ### MemBrain-seg: membrane segmentation
 
 [MemBrain-seg](https://github.com/teamtomo/membrain-seg) segments membranes in tomograms on GPUs.
@@ -672,6 +788,11 @@ connected components (`membrain components`) and skeletons again. Score maps are
 applied, **Delete score maps…** deletes them (it refuses while a new threshold is still to be applied) and
 switches *Store score maps?* off in the job, so that a Continue does not segment everything again to write
 them.
+
+### Select tomograms / tilt series
+
+**Additional external jobs → Select tomograms / tilt series** 
+Select tilt series or tomograms using the tomogram or tilt series viewer.
 
 ### Split off zero-weight particles
 
@@ -763,6 +884,11 @@ saved before is set back to docked once.)
 A window of its own for each job double-clicked, the default, or docked on the right of the main window
 for the selected job (with its logs below), as before.
 
+### Job tree thumbnails
+
+Always (the default), Automatic or Never. Automatic shows them on a local display and leaves them out
+over a remote X11 display (`ssh -X`: `DISPLAY` names another host).
+
 ### Polling interval
 
 At least 0.5 s.
@@ -781,6 +907,20 @@ deleted).
 
 The ChimeraX that "Open in ChimeraX" starts; empty, the one on PATH. A `$CRYO_SAVANNA_CHIMERAX` set
 in the shell wins over this preference.
+
+### Download command
+
+The command Copy download command puts on the clipboard (see "Downloading files to your own
+machine"). Placeholders:
+
+- `{path}`: the absolute path. With several files, the word holding it is repeated once per file:
+  `rsync -avP {user}@{host}:{path} .` gives `rsync -avP me@login1:/a me@login1:/b .`.
+- `{user}`: the login name cryo-savanna runs as.
+- `{host}`: the name of the machine cryo-savanna runs on.
+
+Without `{path}`, the paths go at the end. If you reach the machine through a jump host, or by a name
+from your `~/.ssh/config`, write that name instead of `{host}`, e.g. `rsync -avP cluster:{path} .` or
+`scp -r me@login.example.org:{path} ~/Downloads/`. Empty: `rsync -avP {user}@{host}:{path} .`.
 
 ### Local GPU queue
 

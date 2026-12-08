@@ -748,6 +748,7 @@ def test_tomograms_view_sets_the_alignment_thickness(qtbot, done_job):
     own = decode(JobStar.read(project / job / "job.star").options["other_args"])[0]
     assert own["tomo_align_z"] == "TS_01=0" and own["align_z"] == "900"
     assert "TS_03" in v.note.text() and not v.dirty
+    assert "To align and reconstruct again (1):\n  TS_03" in v.note.toolTip()
     v.viewer.select(1)
     assert v._current() == "TS_03" and v.spin.value() == 900 and not v.job_btn.isEnabled()
     v.spin.setValue(1300)
@@ -781,6 +782,25 @@ def test_tomograms_view_sets_the_alignment_thickness(qtbot, done_job):
     v.refresh()
     assert v.tasks.wait()
     assert not v.rot.isEnabled() and v.spin.isEnabled()
+
+
+def test_long_lists_of_tilt_series_are_counted_in_the_note(qtbot):
+    from qtpy.QtWidgets import QSizePolicy
+
+    from cryo_savanna.ui.elided import ElidedLabel
+    from cryo_savanna.viewers.aretomo_view import _listing, _which
+    many = [f"TS_{i:03d}" for i in range(1, 61)]
+    assert _which(many[:3]) == "TS_001, TS_002, TS_003"
+    assert _which(many) == "60 tilt series" and _which(many, "TS_007") == "60 tilt series (TS_007 among them)"
+    tip = _listing("To align and reconstruct again", many)
+    assert tip.startswith("To align and reconstruct again (60):\n  TS_001, ") and "TS_060" in tip
+    assert max(len(line) for line in tip.splitlines()) <= 100
+    label = ElidedLabel("continue the job to align again: " + ", ".join(many))
+    qtbot.addWidget(label)
+    label.resize(300, 20)
+    # never wider than the room it has: the text is cut short with … (text() is still all of it)
+    assert label.minimumSizeHint().width() == 0 and label.sizePolicy().horizontalPolicy() == QSizePolicy.Ignored
+    assert label.elided().endswith("…") and label.text().endswith("TS_060")
 
 
 def test_last_settings(done_job):

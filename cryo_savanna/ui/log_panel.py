@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Adrián González-López
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Tail of a job's run.out, run.err and note.txt, refreshed while the job writes to them."""
+"""Tail of a job's run.out, run.err and note.txt, refreshed while the job writes to them, and of the log a job's
+program writes beside them (JOB_LOGS) while the job has one."""
 
 from __future__ import annotations
 
@@ -11,9 +12,11 @@ from pathlib import Path
 from qtpy.QtGui import QFontDatabase, QTextCursor, QTextDocument
 from qtpy.QtWidgets import QPlainTextEdit, QTabWidget
 
+from cryo_savanna.missalign_runner import LOG as MISSALIGN_LOG
 from cryo_savanna.project.snapshot import Stamp, stamp
 
 LOG_FILES = ("run.out", "run.err", "note.txt")
+JOB_LOGS = (MISSALIGN_LOG,)  # a tab after LOG_FILES' while the job shown has this file in its folder
 MAX_BYTES = 512 * 1024  # only the end of very long logs is shown
 ANCHOR_BYTES = 64  # the last bytes shown, looked at again before text is added to them
 FEW_LINES = 200  # up to this many lines added are put in one at a time (LogView._append)
@@ -216,8 +219,11 @@ class LogPanel(QTabWidget):
             self.refresh()
             return
         self.job_dir = job_dir
+        for name in JOB_LOGS:  # the other job's: shown again below if this one has it too
+            self._drop(name)
         for name, v in self.views.items():
             v.load(job_dir / name if job_dir else None)
+        self._add_job_logs()
         self._update_labels()
         err = self.views["run.err"].stamp  # (mtime, size), just read by load()
         if job_dir and self.currentIndex() == 0 and err is not None and err[1] > 0 and \
@@ -236,8 +242,27 @@ class LogPanel(QTabWidget):
 
     def refresh(self) -> None:
         changed = [v.refresh() for v in self.views.values()]  # every log, not only up to the first change
+        self._add_job_logs()
         if any(changed):
             self._update_labels()
+
+    def _add_job_logs(self) -> None:
+        """A tab for each of JOB_LOGS the job's folder has (once the job has started writing it). It stays while
+        this job is shown, also if the file goes (the job run again writes it anew)."""
+        if self.job_dir is None:
+            return
+        for name in JOB_LOGS:
+            if name not in self.views and (self.job_dir / name).is_file():
+                v = LogView()
+                self.views[name] = v
+                self.addTab(v, name)
+                v.load(self.job_dir / name)
+
+    def _drop(self, name: str) -> None:
+        v = self.views.pop(name, None)
+        if v is not None:
+            self.removeTab(self.indexOf(v))
+            v.deleteLater()
 
     def _update_labels(self) -> None:
         err = self.views["run.err"]

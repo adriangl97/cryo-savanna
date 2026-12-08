@@ -328,3 +328,8 @@ def delete_score_maps(project_dir: Path, job: str) -> int:
     own["store_probabilities"] = "No"
     _write_options(project_dir, job, js, own, other)
     return M.delete_scores(str(Path(project_dir) / job))
+
+
+def expected_outputs(js: JobStar, job: str, pipeline: Pipeline | None = None) -> list[tuple[str, str]]:
+    """What a segmentation job writes (membrain_runner.run_segment): its tomograms.star and its table."""
+    return [(job + M.TOMOGRAMS, M.NODE_TOMOGRAMS), (job + M.SUMMARY, M.NODE_SUMMARY)]

@@ -13,6 +13,8 @@ from cryo_savanna.project.summary import SummaryReader
 # CUDA, Open MPI, SLURM, cryo-savanna's runners and SLURM monitor)
 LOGS = {
     "gpu_oom": ("run.err", "in: /src/acc/cuda/cuda_settings.h, line 67\nERROR: \n\nYou ran out of memory on the GPU(s).\n"),
+    "nccl_watchdog": ("run.err", "[rank1]:[E ProcessGroupNCCL.cpp:1316] [PG 0 Rank 1] ProcessGroupNCCL's watchdog got "
+                                 "stuck for 480 seconds without making progress in monitoring enqueued collectives.\n"),
     "gpu_ids": ("run.err", "ERROR: \n\nThere was an issue with the GPU-ids. Either \n"),
     "gpu_mpi": ("run.err", "ERROR: \nERROR: not enough MPI nodes specified for the GPU IDs.\n"),
     "gpu_kernel": ("run.err", "ERROR: \n\nA GPU-function failed to execute.\n"),

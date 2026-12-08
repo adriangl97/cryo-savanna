@@ -490,3 +490,36 @@ _MPI_PROGRAMS = {"relion_batchrun", "relion_convert_to_tiff", "relion_flex_analy
 def _tab_label(section: str) -> str:
     s = section.strip().rstrip(":")
     return s[:1].upper() + s[1:] if s else "Options"
+
+
+def predicted_label(path: str, js: JobStar, pipeline: Pipeline | None = None) -> str:
+    """The node type of a file a CLI tool will write, before it is there (cli_runner.node_label reads the file):
+    from its name, and a STAR file as the job's STAR input (relion_star_handler, relion_particle_select: the
+    same kind of table); a STAR file without one, or whose input is not a node, ProcessData."""
+    name = os.path.basename(path).lower()
+    ext = name.rsplit(".", 1)[-1] if "." in name else ""
+    if ext in ("mrc", "map"):
+        return "Mask3D.mrc" if "mask" in name else "DensityMap.mrc.halfmap" if "half" in name else "DensityMap.mrc"
+    if ext != "star":
+        return cli_runner.node_label(path)  # by its extension only (no such file yet)
+    for k, _ in INPUT_SLOTS:
+        v = (js.options.get(k) or "").strip()
+        if v.endswith(".star") and pipeline is not None and v in pipeline.nodes:
+            return f"{pipeline.nodes[v].kind}.star.relion"
+    return "ProcessData.star"
+
+
+def expected_outputs(js: JobStar, job: str, pipeline: Pipeline | None = None) -> list[tuple[str, str]]:
+    """The files a CLI tool job is told to write: the arguments naming a file in its own directory (the form puts
+    an output there unless it has a folder of its own), declared when the job is added so that jobs scheduled
+    after it can take them. Files it writes beside them come when it ends (RELION_OUTPUT_NODES.star)."""
+    own = job if job.endswith("/") else job + "/"
+    out: list[str] = []
+    for word in _words(js.options.get(EXTRA_ARGS, "")):
+        name = _job_relative(word)
+        rest = name[len(own):]
+        if name.startswith(own) and rest and "." in os.path.basename(rest) and not any(c in rest for c in "*?[") \
+                and name not in out:
+            out.append(name)
+    return [(n, predicted_label(n, js, pipeline)) for n in out]
+

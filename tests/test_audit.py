@@ -359,6 +359,10 @@ def test_every_kind_of_external_job_is_known_in_one_place(tmp_path):
                    "CtfFind/job003/micrographs_ctf.star", "csparc_runner.py"),
         X.HAND: ("hand", {"in_tiltseries": "./External/job004/aligned_tilt_series.star"},
                  "External/job004/aligned_tilt_series.star", "hand_runner.py"),
+        X.MISSALIGN: ("train", {"in_tiltseries": "./External/job004/aligned_tilt_series.star"},
+                      "External/job004/aligned_tilt_series.star", "missalign_runner.py"),
+        X.TOMOSELECT: ("select", {"in_set": "./Tomograms/job006/tomograms.star"}, "Tomograms/job006/tomograms.star",
+                       "tomoselect_runner.py"),
     }
     assert set(made) == {f.name for f in X.FAMILIES} == set(forms.catalogs)
     for family, (kind, values, main, runner) in made.items():
@@ -378,7 +382,7 @@ def test_every_kind_of_external_job_is_known_in_one_place(tmp_path):
         views = [v.title for v in R.views_for(R.JobContext(project, "External/job001/", "relion.external", "Succeeded",
                                                            [], js.options))]
         assert views[-1] == "Files"
-        own = {X.PYTOM: "Scores", X.TOMOMASK: "Masks"}.get(family)  # (AreTomo3's come with its files)
+        own = {X.PYTOM: "Scores", X.TOMOMASK: "Masks", X.TOMOSELECT: "Selection"}.get(family)  # (AreTomo3's come with its files)
         assert own is None or (own in views and family in R.EXTERNAL_VIEWS)
         assert family == X.CLI or family in R.EXTERNAL_VIEWS
     # any other job: none of this

@@ -34,6 +34,7 @@ from cryo_savanna.env.relion_env import RelionEnv
 from cryo_savanna.images.cache import cache_root, cache_size_mb, clear_cache
 from cryo_savanna.project import scratch
 from cryo_savanna.project.gpu_queue import cpu_threads
+from cryo_savanna.ui import download
 from cryo_savanna.ui.busy import run_busy, when_done
 from cryo_savanna.ui.style import THEMES
 
@@ -53,6 +54,8 @@ DEFAULTS = {
     "thread_limit": 0,  # the threads RELION jobs may take on this machine (0: all its logical CPUs)
     "show_usage": True,  # the status bar shows the threads and GPUs RELION jobs use on this machine
     "auto_continue": False,  # relion_refine jobs that hit the SLURM time limit are continued from their last iteration
+    "thumbnails": "on",  # images on the job tree's cards (THUMBNAIL_CHOICES; auto: not over a remote X11 display)
+    "download_template": "",  # Copy download command's template (ui/download.py); empty: download.DEFAULT_TEMPLATE
 }
 
 SCRATCH_VAR = scratch.ENV_VAR
@@ -60,7 +63,9 @@ SCRATCH_VAR = scratch.ENV_VAR
 EDITOR_PLACES = {"docked": "Docked in the main window", "window": "In its own window"}
 JOB_VIEW_PLACES = {"window": "In a window of its own (double-click a job)",
                    "docked": "Docked in the main window (the selected job)"}
-CHOICES = {"theme": THEMES, "editor": EDITOR_PLACES, "job_view": JOB_VIEW_PLACES}  # preferences with fixed values
+THUMBNAIL_CHOICES = {"on": "Always shown", "auto": "Automatic: shown, except over a remote X11 display (ssh -X)",
+                     "off": "Never shown"}
+CHOICES = {"theme": THEMES, "editor": EDITOR_PLACES, "job_view": JOB_VIEW_PLACES, "thumbnails": THUMBNAIL_CHOICES}  # preferences with fixed values
 # the defaults of these changed (the job editor docked again, the job's overview in its own window): a value saved
 # before is dropped once, as every OK in the preferences saved every value, chosen or not
 RESET_ONCE = ("layout_v2", ("editor",))
@@ -103,6 +108,22 @@ def setting(settings: QSettings, key: str):
 _set_here: str | None = None  # the CRYO_SAVANNA_CHIMERAX value these preferences put in the environment
 
 
+def remote_display() -> bool:
+    """Whether the window is drawn over the network: an X11 display on another host (ssh -X sets DISPLAY to
+    localhost:10.0). A local one is ":0", or a socket path (XQuartz)."""
+    from qtpy.QtGui import QGuiApplication
+    if QGuiApplication.platformName() != "xcb":
+        return False
+    host = os.environ.get("DISPLAY", "").rpartition(":")[0]
+    return bool(host) and host != "unix" and not host.startswith("/")
+
+
+def thumbnails_on(settings: QSettings) -> bool:
+    """Thumbnails on the job tree's cards: the preference, Automatic meaning not over a remote display."""
+    choice = setting(settings, "thumbnails")
+    return choice == "on" or (choice == "auto" and not remote_display())
+
+
 def reset_changed_defaults(settings: QSettings) -> None:
     """Drop, once, the saved values of preferences whose default changed (RESET_ONCE)."""
     flag, keys = RESET_ONCE
@@ -120,8 +141,9 @@ def thread_limit(settings: QSettings) -> int:
 
 def apply_environment(settings: QSettings) -> None:
     """Preferences that work through the environment: a ChimeraX chosen here (a CRYO_SAVANNA_CHIMERAX
-    set in the shell wins)."""
+    set in the shell wins); and the download command's template, for every view's Copy download command."""
     global _set_here
+    download.set_template(setting(settings, "download_template"))
     current = os.environ.get("CRYO_SAVANNA_CHIMERAX")
     if current is not None and current != _set_here:
         return  # the shell's
@@ -165,6 +187,17 @@ class PreferencesDialog(QDialog):
                                  "double-clicked in the list or the tree, or a panel on the right of the main "
                                  "window that follows the selected job")
         form.addRow("Job overview and results", self.job_view)
+        self.thumbnails = QComboBox()
+        for key, text in THUMBNAIL_CHOICES.items():
+            self.thumbnails.addItem(text, key)
+        self.thumbnails.setCurrentIndex(self.thumbnails.findData(setting(settings, "thumbnails")))
+        self.thumbnails.setToolTip(
+            "A small image or plot on each job's card in the tree: the classes, a map's slices, the newest "
+            "micrograph or tomogram, the FSC, ... (read in the background, and kept in the image cache). Over a "
+            "remote X11 display (ssh -X) every frame is sent as pixels, and images compress far less than text: "
+            "panning and zooming the tree gets slower. Automatic shows them except there (now: "
+            f"{'a remote display, not shown' if remote_display() else 'a local display, shown'}).")
+        form.addRow("Job tree thumbnails", self.thumbnails)
         self.poll = QDoubleSpinBox()
         self.poll.setRange(0.5, 600)
         self.poll.setSuffix(" s")
@@ -292,6 +325,17 @@ class PreferencesDialog(QDialog):
             "job. Only while cryo-savanna is open and looks at the queue. Off: the status bar says so, and "
             "Job → Continue… has the last iteration filled in.")
         form.addRow("SLURM", self.auto_continue)
+        self.download = QLineEdit(setting(settings, "download_template"))
+        self.download.setPlaceholderText(download.DEFAULT_TEMPLATE)
+        self.download.setToolTip(
+            "The command Copy download command puts on the clipboard (Files tab, and a job's right-click menu), to "
+            "paste into a terminal on the machine you sit at: over X11 only the clipboard reaches it. {path}: the "
+            "absolute path (with several files, the word holding it is repeated for each); {user}: the login name "
+            f"here ({download.detected_user()}); {{host}}: this machine's name ({download.detected_host()}). "
+            "Behind a jump host, or for a name from your ~/.ssh/config, write that name instead of {host}, e.g. "
+            "rsync -avP cluster:{path} . or scp -r me@login.example.org:{path} . Empty: "
+            f"{download.DEFAULT_TEMPLATE}")
+        form.addRow("Download command", self.download)
         self._env = env
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -364,9 +408,11 @@ class PreferencesDialog(QDialog):
         s.setValue("thread_limit", self.thread_limit.value())
         s.setValue("show_usage", self.show_usage.isChecked())
         s.setValue("auto_continue", self.auto_continue.isChecked())
+        s.setValue("download_template", self.download.text().strip())
         s.setValue("theme", self.theme.currentData())
         s.setValue("editor", self.editor.currentData())
         s.setValue("job_view", self.job_view.currentData())
+        s.setValue("thumbnails", self.thumbnails.currentData())
         super().accept()
 
 

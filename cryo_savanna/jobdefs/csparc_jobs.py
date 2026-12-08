@@ -244,3 +244,8 @@ def newest_micrographs(pipeline: Pipeline) -> dict[str, str]:
     with_ctf = [n for n in nodes if n.endswith("micrographs_ctf.star")]
     pick = (with_ctf or nodes)[-1:] if nodes else []
     return {"in_micrographs": pick[0]} if pick else {}
+
+
+def expected_outputs(js: JobStar, job: str, pipeline: Pipeline | None = None) -> list[tuple[str, str]]:
+    """What csparc2star writes (csparc_runner): the particles."""
+    return [(job + CS.PARTICLES, CS.NODE_PARTICLES)]

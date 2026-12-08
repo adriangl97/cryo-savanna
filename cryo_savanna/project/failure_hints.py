@@ -44,6 +44,10 @@ HINTS: tuple[Hint, ...] = (
        "The GPU ran out of memory: run fewer MPI processes per GPU (see 'is split between' at the start of "
        "run.out), use a smaller box (re-extract binned), or set 'Skip padding?' to Yes on the Compute tab "
        "(membrain-seg: a smaller sliding window, or fewer tomograms per GPU)."),
+    _h("nccl_watchdog", r"ProcessGroupNCCL's watchdog got stuck",
+       "Training on several GPUs hung in NCCL (miss-alignment): GPUs on different PCIe switches (nvidia-smi topo -m "
+       "shows SYS or NODE between them) can stall peer-to-peer transfers. Set 'Disable NCCL peer-to-peer?' to Yes "
+       "on the Compute tab, or train on GPUs of one switch."),
     _h("gpu_ids", r"There was an issue with the GPU-ids",
        "The GPU ids in 'Which GPUs to use' do not match this node: leave the field empty, or remember that "
        "GPUs are numbered from 0."),
@@ -99,7 +103,7 @@ HINTS: tuple[Hint, ...] = (
        "pyem: its conda environment on the form; RELION's tomography tools: the Python of the RELION module)."),
     _h("cannot_start", r"cannot start \S+: ",
        "The program could not be started: check its path or environment on the form (pytom's, "
-       "membrain-seg's or pyem's conda environment, the AreTomo3 or CTFFIND executable)."),
+       "membrain-seg's, miss-alignment's or pyem's conda environment, the AreTomo3 or CTFFIND executable)."),
     _h("missing_file", r"does not exist|Cannot open (input |output )?file|cannot read file|No such file or directory"
                        r"|Cannot find \S+ file",
        "An input file is missing or cannot be read: check the inputs on the I/O tab (was an earlier job "

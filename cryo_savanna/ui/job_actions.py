@@ -18,11 +18,21 @@ from qtpy.QtGui import QKeySequence
 from qtpy.QtWidgets import QAction, QMainWindow, QMenu
 
 from cryo_savanna.env.relion_env import RelionEnv
-from cryo_savanna.jobdefs import aretomo_jobs, csparc_jobs, hand_jobs, membrain_jobs, split_jobs, tomomask_jobs
+from cryo_savanna.jobdefs import (
+    aretomo_jobs,
+    csparc_jobs,
+    hand_jobs,
+    membrain_jobs,
+    missalign_jobs,
+    split_jobs,
+    tomomask_jobs,
+    tomoselect_jobs,
+)
 from cryo_savanna.jobdefs.cli_catalog import CATEGORIES, describe
 from cryo_savanna.jobdefs.model import JobDefs
 from cryo_savanna.jobdefs.pytom_jobs import DESCRIPTIONS as PYTOM_DESCRIPTIONS
 from cryo_savanna.jobdefs.pytom_jobs import MENU_TEXT as PYTOM_MENU_TEXT
+from cryo_savanna.ui import download
 from cryo_savanna.ui.actions.base import ActionsBase, EditorWindow
 from cryo_savanna.ui.actions.forms import FormActions
 from cryo_savanna.ui.actions.pipeline_ops import PipelineActions
@@ -111,6 +121,10 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
         self.act_delete = self._act("Delete…", lambda: self.delete(False), "Del", "Move the job to Trash/")
         self.act_delete_all = self._act("Delete with all downstream jobs…", lambda: self.delete(True))
         self.act_undelete = self._act("Undelete…", self.undelete, tip="Put a job back from Trash/")
+        self.act_download = self._act("Copy download command", self.copy_download_command,
+                                      tip="Put a command that fetches the job's folder on the clipboard, to paste "
+                                          "into a terminal on the machine you sit at (over X11 the clipboard is "
+                                          "the one thing that reaches it; the template is in Preferences)")
         self.act_disk = self._act("Disk usage…", self.show_disk_usage,
                                   tip="How much space each job, job type and Trash/ take; clean jobs, empty Trash/")
         self.act_import = self._act("Add jobs run outside the pipeline…", self.import_jobs,
@@ -150,8 +164,12 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
                      for k, t in tomomask_jobs.MENU_TEXT.items()],  # pytom's tomogram masks
                   [(f"aretomo:{k}", t, aretomo_jobs.DESCRIPTIONS[k], partial(self.new_aretomo_job, k))
                    for k, t in aretomo_jobs.MENU_TEXT.items()]
+                  + [(f"missalign:{k}", t, missalign_jobs.DESCRIPTIONS[k], partial(self.new_missalign_job, k))
+                     for k, t in missalign_jobs.MENU_TEXT.items()]  # the alignment refined by miss-alignment
                   + [(f"hand:{k}", t, hand_jobs.DESCRIPTIONS[k], partial(self.new_hand_job, k))
                      for k, t in hand_jobs.MENU_TEXT.items()]  # rlnTomoHand of the alignment
+                  + [(f"tomoselect:{k}", t, tomoselect_jobs.DESCRIPTIONS[k], partial(self.new_tomoselect_job, k))
+                     for k, t in tomoselect_jobs.MENU_TEXT.items()]  # tilt series or tomograms left out
                   + [(f"membrain:{k}", t, membrain_jobs.DESCRIPTIONS[k], partial(self.new_membrain_job, k))
                      for k, t in membrain_jobs.MENU_TEXT.items()],  # membranes in the tomograms
                   [(f"split:{k}", t, split_jobs.DESCRIPTIONS[k], partial(self.new_split_job, k))
@@ -175,7 +193,8 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
         for a in (self.act_clone, self.act_continue, self.act_overwrite, self.act_run, self.act_rerun,
                   self.act_stop_runs, None,
                   self.act_abort, self.act_alias, self.act_star, self.act_finished, self.act_failed, None,
-                  self.act_gentle, self.act_harsh, None, self.act_delete, self.act_delete_all, self.act_undelete):
+                  self.act_gentle, self.act_harsh, None, self.act_download, None, self.act_delete,
+                  self.act_delete_all, self.act_undelete):
             self.job_menu.addSeparator() if a is None else self.job_menu.addAction(a)
 
     def context_menu(self, job: str | None, pos: QPoint) -> None:
@@ -186,12 +205,19 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
         for a in (self.act_clone, self.act_continue, self.act_overwrite, self.act_run, self.act_rerun, None,
                   self.act_abort, self.act_alias,
                   self.act_star, self.act_finished, self.act_failed, None, self.act_gentle, self.act_harsh, None,
-                  self.act_delete, self.act_delete_all):
+                  self.act_download, None, self.act_delete, self.act_delete_all):
             m.addSeparator() if a is None else m.addAction(a)
             if a is self.act_star and self.workspace_menu is not None:
                 m.addMenu(self.workspace_menu)
         m.exec(pos)
         m.deleteLater()  # a child of the window: it would stay until the window closes
+
+    def copy_download_command(self) -> None:
+        """Put the command fetching the selected job's folder on the clipboard (ui/download.py)."""
+        if self.project_dir is None or not self.current:
+            return
+        text = download.copy_command([self.project_dir / self.current])
+        self.window.statusBar().showMessage(f"Copied to the clipboard: {text}", 15000)
 
     def update_state(self) -> None:
         """Enable what makes sense for the selected job, the project and this shell."""
@@ -224,6 +250,7 @@ class JobActions(FormActions, SelectionActions, RunActions, PipelineActions, Act
         self.act_undelete.setEnabled(writable and self._has_trash)
         self.act_import.setEnabled(writable)
         self.act_disk.setEnabled(snap is not None)  # read-only too: only to look
+        self.act_download.setEnabled(info is not None)  # read-only too: only to look
         self.act_star.setEnabled(info is not None)  # read-only too: for the session only (project/stars.py)
         self.act_star.setChecked(info is not None and info.starred)
 

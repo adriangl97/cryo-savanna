@@ -15,13 +15,17 @@ import sys
 from pathlib import Path
 
 from qtpy.QtCore import Qt
+from qtpy.QtGui import QCursor
 from qtpy.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QLabel,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
     QStackedWidget,
+    QToolTip,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -44,7 +48,7 @@ from cryo_savanna.results.classes import (
 )
 from cryo_savanna.results.curves import angular_distribution, convergence, model_fsc, postprocess_figures
 from cryo_savanna.results.tables import read_compact
-from cryo_savanna.ui import style
+from cryo_savanna.ui import download, style
 from cryo_savanna.viewers.angdist_view import AngdistPanel
 from cryo_savanna.viewers.gallery import GalleryItem, GalleryView
 from cryo_savanna.viewers.image_canvas import ImageCanvas
@@ -340,10 +344,12 @@ class FiguresView(QWidget):
 
 class TablePlotView(QWidget):
     def __init__(self, project_dir: Path, star: str, block: str, columns: list[str] | None = None,
-                 scatter: tuple[str, str] | None = None, parent=None):
+                 scatter: tuple[str, str] | None = None, start_scatter: bool = False, mean: bool = False,
+                 parent=None):
         super().__init__(parent)
         self.project_dir, self.star, self.block = Path(project_dir), star, block
         self.columns, self.scatter = columns, scatter
+        self.start_scatter, self.mean = start_scatter, mean
         self.tasks = Tasks(self)
         self.plot = TablePlot()
         lay = QVBoxLayout(self)
@@ -365,7 +371,7 @@ class TablePlotView(QWidget):
         if isinstance(t, TaskError) or t is None:
             self.plot.info.setText(f"⚠ {t}" if t is not None else "no such table")
             return
-        self.plot.set_table(t, self.columns, self.scatter)
+        self.plot.set_table(t, self.columns, self.scatter, self.start_scatter, self.mean)
 
 
 class AnglesView(QWidget):
@@ -461,10 +467,13 @@ class FilesView(QWidget):
     """The job's files; STAR files open as tables, MRC images and stacks as images, text as text.
 
     The list is read in the background, and again when a folder changes; the file shown stays as it
-    is (a map keeps its level and view) while the list is rebuilt around it.
+    is (a map keeps its level and view) while the list is rebuilt around it. Copy download command (the
+    button, or the list's right-click menu) puts a command fetching the selected files and folders on the
+    clipboard (ui/download.py).
     """
 
     MAX_FILES = 3000
+    PATH_ROLE = Qt.UserRole + 1  # the path of a file or folder of the list (Qt.UserRole: files only, to open)
 
     def __init__(self, project_dir: Path, job: str, cache: ThumbCache | None = None, parent=None):
         super().__init__(parent)
@@ -472,7 +481,21 @@ class FilesView(QWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["File", "Size", "Modified"])
         self.tree.setRootIsDecorated(True)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.currentItemChanged.connect(lambda cur, _: self._open(cur))
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._context_menu)
+        self.download_btn = QPushButton("Copy download command")
+        self.download_btn.setToolTip(
+            "Put a command that fetches the selected files and folders (none selected: the whole job) on the "
+            "clipboard, to paste into a terminal on the machine you sit at. Over X11 the clipboard is the one "
+            "thing that reaches it. The command's template is in Preferences.")
+        self.download_btn.clicked.connect(lambda: self.copy_download_command())
+        files = QWidget()
+        fl = QVBoxLayout(files)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.addWidget(self.tree, 1)
+        fl.addWidget(self.download_btn)
         self.stack = QStackedWidget()
         self.empty = _message("Select a file.")
         self.text = QPlainTextEdit()
@@ -494,7 +517,7 @@ class FilesView(QWidget):
             self.stack.addWidget(w)
         self.volume: VolumeViewer | None = None
         split = QSplitter(Qt.Horizontal)
-        split.addWidget(self.tree)
+        split.addWidget(files)
         split.addWidget(self.stack)
         split.setSizes([300, 700])
         lay = QVBoxLayout(self)
@@ -540,12 +563,14 @@ class FilesView(QWidget):
                 p = d / name
                 it = QTreeWidgetItem([name, _size(size), style.timestamp(mtime)])
                 it.setData(0, Qt.UserRole, str(p))
+                it.setData(0, self.PATH_ROLE, str(p))
                 it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
                 (parent.addChild(it) if parent else self.tree.addTopLevelItem(it))
                 if str(p) == current:
                     self.tree.setCurrentItem(it)
             for name in dirnames:
                 it = QTreeWidgetItem([name + "/", "", ""])
+                it.setData(0, self.PATH_ROLE, str(d / name))
                 (parent.addChild(it) if parent else self.tree.addTopLevelItem(it))
                 items[d / name] = it
         self.tree.blockSignals(False)
@@ -619,6 +644,35 @@ class FilesView(QWidget):
         self.stack.setCurrentWidget(self.image)
         self.image.set_image(ImageRef(str(p)))
 
+    def selected_paths(self) -> list[str]:
+        """The files and folders selected in the list (a folder selected with files in it: the folder only)."""
+        picked = [str(it.data(0, self.PATH_ROLE)) for it in self.tree.selectedItems() if it.data(0, self.PATH_ROLE)]
+        folders = [p + os.sep for p in picked if os.path.isdir(p)]
+        return [p for p in picked if not any(p.startswith(f) for f in folders)]
+
+    def copy_download_command(self, paths: list[str] | None = None) -> str:
+        """Put the download command of these files (default: the selected ones; none: the job's folder) on the
+        clipboard; returns it."""
+        paths = paths if paths is not None else self.selected_paths()
+        text = download.copy_command(paths or [self.project_dir / self.job])
+        QToolTip.showText(QCursor.pos(), f"Copied to the clipboard:\n{text}", self)
+        return text
+
+    def _context_menu(self, pos) -> None:
+        item = self.tree.itemAt(pos)
+        if item is not None and not item.isSelected():
+            self.tree.setCurrentItem(item)  # a right click on another file: that file
+        paths = self.selected_paths()
+        m = QMenu(self)
+        n = len(paths)
+        what = "the job's folder" if not n else os.path.basename(paths[0]) if n == 1 else f"these {n}"
+        m.addAction(f"Copy download command ({what})", lambda: self.copy_download_command(paths))
+        if n:
+            m.addAction("Copy download command (the job's folder)",
+                        lambda: self.copy_download_command([str(self.project_dir / self.job)]))
+        m.exec(self.tree.viewport().mapToGlobal(pos))
+        m.deleteLater()
+
     def _open_external(self) -> None:
         if self._path is None:
             return
@@ -677,7 +731,8 @@ def _build_view(spec: R.ViewSpec, ctx: R.JobContext, cache: ThumbCache | None, r
     if spec.kind == R.PLOTS:
         return FiguresView(project, a["figures"], job=a.get("job", ""), star=a.get("star", ""), args=a)
     if spec.kind == R.TABLE_PLOT:
-        return TablePlotView(project, a["star"], a.get("block", ""), a.get("columns"), a.get("scatter"))
+        return TablePlotView(project, a["star"], a.get("block", ""), a.get("columns"), a.get("scatter"),
+                             start_scatter=a.get("start_scatter", False), mean=a.get("mean", False))
     if spec.kind == R.ANGLES:
         return AnglesView(project, a["job"])
     if spec.kind == R.VOLUME:
@@ -723,6 +778,9 @@ def _build_view(spec: R.ViewSpec, ctx: R.JobContext, cache: ThumbCache | None, r
     if spec.kind == R.HAND_PLOTS:
         from cryo_savanna.viewers.hand_view import HandView
         return HandView(project, a["job"])
+    if spec.kind == R.TOMO_SELECTION:
+        from cryo_savanna.viewers.tomoselect_view import TomoSelectionView
+        return TomoSelectionView(project, a["job"], cache)
     if spec.kind == R.TOMO_MASKS:
         from cryo_savanna.viewers.tomo_mask_view import TomoMaskView
         return TomoMaskView(project, a["job"], cache)

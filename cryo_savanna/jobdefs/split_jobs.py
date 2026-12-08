@@ -194,3 +194,9 @@ def failed_job(pipeline: Pipeline, current: str | None) -> dict[str, str]:
         if failed_refine(name):
             return {"in_job": name}
     return {}
+
+
+def expected_outputs(js: JobStar, job: str, pipeline: Pipeline | None = None) -> list[tuple[str, str]]:
+    """What a split always writes when it succeeds (split_runner): the accepted and the rejected particles (an
+    optimisation set, for tomography, comes when the job ends)."""
+    return [(job + S.ACCEPTED, S.NODE_PARTICLES), (job + S.REJECTED, S.NODE_PARTICLES)]

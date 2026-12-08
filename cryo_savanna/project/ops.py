@@ -298,6 +298,24 @@ class PipelineOps:
                 p.write(self.project_dir, self.pipeline_name, lock)
             return added
 
+    def declare_outputs(self, job: str, outputs: list[tuple[str, str]]) -> list[str]:
+        """Add the files a job will write to its outputs before they are there ((file, node type label) each), as
+        RELION's addJob adds those of its own job types when a job is scheduled (with their .Nodes files, so they
+        can be chosen as inputs). For External jobs, whose own outputs RELION adds only when they end
+        (RELION_OUTPUT_NODES.star): a job scheduled after one can then take them, and relion_pipeliner waits for
+        them. The nodes added (one already in the pipeline is not)."""
+        with self._lock("addOutputNodes") as lock:
+            p = self._read()
+            pr = self._process(p, job)
+            added = []
+            for name, label in outputs:
+                if name not in p.nodes:
+                    self._add_output(p, pr, name, label)
+                    added.append(name)
+            if added:
+                p.write(self.project_dir, self.pipeline_name, lock)
+            return added
+
     def mark_aborted(self, job: str) -> bool:
         """Set a job the pipeline still has as Running to Aborted, and nothing else (its outputs stay as they are):
         for a job whose processes were killed and that no relion_pipeliner will set so (Pipeliner.wait_released).

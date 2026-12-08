@@ -63,6 +63,8 @@ MIN_TEXT = 0.45  # ... that text at least this fraction of the full card's text 
 COMPACT_PAD = 3.0  # above and below the compact card's text
 WHEEL_STEP = 1.15  # zoom factor of one notch of the mouse wheel
 ZOOM_FRAME_S = 0.04  # at least this long between two wheel-zoom frames (longer when a frame takes longer)
+THUMB_H = 70.0  # the thumbnail's height under a card's text (ui/card_thumbnail.py)
+THUMB_GAP = 4.0  # between the text and the thumbnail
 
 
 class CardFonts:
@@ -97,14 +99,15 @@ def card_progress_lines(info: JobInfo) -> int:
     return progress_lines(info.process.type_label, info.program) if info.status == "Running" else 0
 
 
-def card_size(info: JobInfo, type_names: dict[str, str], fonts: CardFonts) -> tuple[float, float]:
-    """Width fits the header and the full alias; height fits every line the card can show."""
+def card_size(info: JobInfo, type_names: dict[str, str], fonts: CardFonts, thumb: bool = False) -> tuple[float, float]:
+    """Width fits the header and the full alias; height fits every line the card can show, and with ``thumb``
+    the thumbnail under them."""
     header, alias, n_summary = card_lines(info, type_names)
     w = max(MIN_CARD_W, fonts.fm_header.horizontalAdvance(header) + PAD_L + PAD_R + STAR_W,
             fonts.fm_body.horizontalAdvance(alias) + PAD_L + PAD_R if alias else 0)
     lines = 2 + (alias is not None) + card_progress_lines(info) + n_summary  # header, [alias], number + status,
     # [progress], summary
-    return float(w), lines * fonts.line + 2 * PAD_V
+    return float(w), lines * fonts.line + 2 * PAD_V + (THUMB_H + THUMB_GAP if thumb else 0.0)
 
 
 class JobNodeItem(QGraphicsItem):
@@ -122,6 +125,9 @@ class JobNodeItem(QGraphicsItem):
         self.held = None  # pipeliner.Held: a run still going is to run this job
         self.queue_job = None  # slurm.QueueJob: its SLURM job in squeue
         self.input_labels: list[str] = []  # the open job editor's fields that take this job's outputs
+        self.thumb_room = False  # sized for a thumbnail (card_size)
+        self.thumbnail = None  # thumbnails.Thumbnail, with its images as QImages
+        self._thumb_images: list = []
         self.setFlag(QGraphicsItem.ItemIsSelectable, True)
         self.setAcceptHoverEvents(True)
         self.setZValue(1)
@@ -133,6 +139,17 @@ class JobNodeItem(QGraphicsItem):
         self.info = info
         self._update_tooltip()
         self.update()
+
+    def set_thumbnail(self, thumb) -> None:
+        """Its thumbnail (results/thumbnails.py; None: none), painted only when it changed."""
+        if (thumb.digest if thumb is not None else None) == \
+                (self.thumbnail.digest if self.thumbnail is not None else None):
+            return
+        from cryo_savanna.ui import card_thumbnail
+        self.thumbnail = thumb
+        self._thumb_images = card_thumbnail.to_images(thumb)
+        if self.thumb_room:
+            self.update()
 
     def set_summary(self, summary: JobSummary | None) -> None:
         if summary == self.summary and self.summary is not None:  # the same again: nothing to paint
@@ -294,6 +311,10 @@ class JobNodeItem(QGraphicsItem):
             line(text, fonts.small, fonts.fm_small, color)
         for text in (self.summary.lines() if self.summary is not None else [])[:n_summary]:
             line(text, fonts.small, fonts.fm_small, dim)
+        if self.thumb_room and self.thumbnail is not None:
+            from cryo_savanna.ui import card_thumbnail
+            area = QRectF(x, r.bottom() - PAD_V - THUMB_H, width, THUMB_H)
+            card_thumbnail.paint(p, area, self.thumbnail, self._thumb_images, pal, fonts.small)
         if self.input_labels:
             badge, text = self._badge()
             p.setPen(Qt.NoPen)
@@ -555,6 +576,8 @@ class JobGraphView(QGraphicsView):
         self.graph_layout: GraphLayout | None = None
         self.fonts = CardFonts(self.font())
         self.summaries: dict[str, JobSummary] = {}
+        self.thumbnails_on = False  # cards with thumbnails (Preferences → Job tree thumbnails)
+        self.thumbnails: dict = {}  # job -> results.thumbnails.Thumbnail
         self.stale: dict = {}  # job -> staleness.Stale
         self.held: dict = {}  # job -> pipeliner.Held
         self.inputs: dict[str, list[str]] = {}  # the open job editor's input jobs (set_inputs)
@@ -578,8 +601,10 @@ class JobGraphView(QGraphicsView):
         # the running jobs too: their cards are taller (card_progress_lines), so the tree is laid out again when
         # a job starts or stops running
         # and the arrangement saved (not while editing one: it is the one shown)
+        # and the cards with room for a thumbnail (taller)
+        room = self._thumb_room(snap)
         key = (snap.structure_key(), tuple(n for n, j in snap.jobs.items() if j.status == "Running"),
-               None if self.editor.editing else snap.arrangement_stamp)
+               None if self.editor.editing else snap.arrangement_stamp, tuple(sorted(room)))
         self.snapshot = snap
         if key == self._structure:
             for name, info in snap.jobs.items():
@@ -595,7 +620,8 @@ class JobGraphView(QGraphicsView):
         self.nodes.clear()
         self.edges.clear()
         self._edges_by_job.clear()
-        sizes = self.sizes = {name: card_size(info, self.type_names, self.fonts) for name, info in snap.jobs.items()}
+        sizes = self.sizes = {name: card_size(info, self.type_names, self.fonts, name in room)
+                              for name, info in snap.jobs.items()}
         lay = self.graph_layout = layout_graph(snap, sizes)
         arranged = self.editor.state if self.editor.editing else (snap.arrangement or None)
         pos = self.placed(arranged) if arranged else lay.pos
@@ -617,6 +643,8 @@ class JobGraphView(QGraphicsView):
             item = JobNodeItem(name, self, sizes[name])
             item.set_info(info)
             item.set_summary(self.summaries.get(name))
+            item.thumb_room = name in room
+            item.set_thumbnail(self.thumbnails.get(name))
             item.set_queue(*style.queue_entry(self.queue, name)[:2], _live(self.queue, name))
             item.set_stale(self.stale.get(name))
             item.set_held(self.held.get(name))
@@ -645,6 +673,36 @@ class JobGraphView(QGraphicsView):
         for name, s in summaries.items():
             if name in self.nodes:
                 self.nodes[name].set_summary(s)
+
+    def _thumb_room(self, snap: ProjectSnapshot) -> set[str]:
+        if not self.thumbnails_on:
+            return set()
+        from cryo_savanna.ui.thumbnail_worker import has_room
+        return {n for n, info in snap.jobs.items() if has_room(info, snap)}
+
+    def set_thumbnails(self, thumbs: dict) -> None:
+        """New thumbnails of some jobs (None: it has none)."""
+        for name, t in thumbs.items():
+            if t is None:
+                self.thumbnails.pop(name, None)
+            else:
+                self.thumbnails[name] = t
+            if name in self.nodes:
+                self.nodes[name].set_thumbnail(t)
+
+    def clear_thumbnails(self) -> None:
+        self.thumbnails.clear()
+
+    def set_thumbnails_on(self, on: bool) -> None:
+        """Cards with or without thumbnails: laid out again (their heights change)."""
+        if on == self.thumbnails_on:
+            return
+        self.thumbnails_on = on
+        if not on:
+            self.thumbnails.clear()
+        if self.snapshot is not None:
+            self._structure = None
+            self.set_snapshot(self.snapshot)
 
     def set_runs(self, held: dict) -> None:
         """The jobs runs still going are to run (Pipeliner.held_jobs): a scheduled job's card says whether its run

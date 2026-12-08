@@ -34,8 +34,9 @@ and can be used interchangeably, even at the same time, on the same project.
 **Visualizing the project**
 
 - Two views of the pipeline: an indented list, where each job sits under the job its main input
-  came from, and a graph tree whose job cards show the key information about each job. Which input
-  counts as the main one can be changed per job.
+  came from, and a graph tree whose job cards show the key information about each job, with a
+  thumbnail of what it made (classes, a map's slices, the newest micrograph or tomogram, the FSC, ...;
+  can be turned off, or off only over a remote X11 display, in Preferences). Which input counts as the main one can be changed per job.
 - A filter (Ctrl+F) by name, alias, job type, the program behind External jobs, or SLURM state and
   node, plus a status menu and a toggle to hide failed and aborted jobs.
 - Stars (Ctrl+B) to mark jobs, shown in the list and the tree, with a ★ (starred only)
@@ -62,7 +63,9 @@ and can be used interchangeably, even at the same time, on the same project.
   same view across.
 - Tilt series, tomograms and the particles picked in them.
 - A Files tab for every job: STAR files as sortable tables with column plots, and MRC images,
-  stacks and volumes.
+  stacks and volumes. Copy download command puts an `rsync`/`scp` command for the selected files (or a
+  whole job) on the clipboard, to fetch them to your own machine when connected over X11 (the template
+  is in Preferences).
 - Double-click a job for its overview, options, results and logs in a window of its own, one per job
   (or docked on the right: Preferences). Any viewer can be opened in its own window (⧉ or Ctrl+Shift+P).
 - Drag a job from the list or the tree onto an input field of the docked job editor to fill it with that
@@ -115,6 +118,11 @@ and can be used interchangeably, even at the same time, on the same project.
   - Defocus handedness (rlnTomoHand) of aligned tilt series: CTFFIND fits the defocus of patches of the
   tilted images, and its change with depth in the alignment's geometry (RELION's own model) gives the
   sign.
+  - Select tomograms / tilt series: chosen in the tomogram or tilt-series viewer.
+  - miss-alignment deep-learning tilt-series alignment (from its own conda environment), in two jobs:
+  training models on the data set, or inference with easymode's pretrained models or a training job's.
+  RELION 5 tilt series are converted to Warp's and the alignment written back as a RELION 5 tilt-series set;
+  WarpTools tilt series work as they are. The loss of each iteration is plotted while the job runs.
   - MemBrain-seg membrane segmentation of RELION 5 tomograms (from its own conda environment), one
   tomogram per GPU, with optional score maps, connected components, uncertainty maps and skeletons, shown
   beside the tomograms while the job runs. The score maps are shown over the tomograms (the voxels above a
@@ -219,7 +227,12 @@ the conda environment named in the job: cryo-savanna does not include or import 
 particles to RELION run through `cryo_savanna/csparc_runner.py` (copied as `.cryo-savanna/csparc_runner.py`),
 which runs pyem's `csparc2star.py` from the conda environment named in the job. Defocus handedness jobs run
 through `cryo_savanna/hand_runner.py` (copied as `.cryo-savanna/hand_runner.py`), which runs the CTFFIND
-executable named in the job. All of them import the helpers they
+executable named in the job. miss-alignment's training and inference jobs run through
+`cryo_savanna/missalign_runner.py` (copied as `.cryo-savanna/missalign_runner.py`), which runs `miss-alignment`
+from the conda environment named in the job: cryo-savanna does not include or import miss-alignment. Selections
+of tilt series or tomograms run through `cryo_savanna/tomoselect_runner.py` (copied as
+`.cryo-savanna/tomoselect_runner.py`), which only reads and writes STAR files. All of them
+import the helpers they
 share from `cryo_savanna/runner_common.py`, copied with them as `.cryo-savanna/runner_common.py`.
 
 ### SLURM
