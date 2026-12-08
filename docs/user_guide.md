@@ -54,6 +54,41 @@ sent, so a slow connection stays usable.
   **Job → Star** (Ctrl+B, or right-click) marks a job with ★ in the list and on its card in the tree;
   the ★ toggle in the filter row shows only the starred jobs and the jobs they come from. Stars are saved in the project
   (`.cryo-savanna/stars.json`, for everyone who opens it; with `--readonly`, for the session only).
+- **Thumbnails on the tree's cards**: under the text of each running or finished job's card, a small
+  image or plot of what it made, read in the background and kept in the image cache (Preferences → Job
+  tree thumbnails: always shown by default; Automatic leaves them out over a remote X11 display, where
+  they make panning and zooming the tree slower). A card shows as many as fit its width, at least three. A running job's
+  thumbnail follows it (at most every 20 s); scheduled, failed and aborted jobs have none.
+
+  | Job | Thumbnail |
+  |---|---|
+  | Import (micrographs) | the first micrograph (movies: none) |
+  | Motion correction | the newest corrected micrograph; tomography: the zero-tilt image of the newest tilt series |
+  | CTF estimation | the newest power spectrum with CTFFIND's fit (tomography: of the zero-tilt image) |
+  | Manual / Auto-picking | the newest picked micrograph with its picks |
+  | Particle extraction, Particle subtraction, csparc2star | a few particles |
+  | 2D classification | the most populated classes of the newest iteration |
+  | Subset selection | the selected class averages, most populated first (particle subsets: none) |
+  | 3D classification, Initial model | the central slice of each class, most populated first |
+  | 3D auto-refine, Reconstruct particle | central slices along X, Y and Z of the map (the newest iteration's while it runs) |
+  | Multi-body | the central slice of each body |
+  | Post-processing | the corrected FSC with the final resolution |
+  | Local resolution | the central slice coloured by local resolution |
+  | Mask creation | central slices of the input map with the mask's outline |
+  | Bayesian polishing | the newest micrograph with its particles' motion tracks |
+  | CTF refinement | the fitted aberration images, else a histogram of the defocus change |
+  | Exclude tilt images | tilts of the first tilt series across the range, the excluded ones faded |
+  | Align tilt series | the zero-tilt image of the newest tilt series |
+  | Reconstruct / Denoise tomograms, AreTomo3 | the central slice of the newest tomogram |
+  | Pick tomograms | the newest tomogram's central slice with the picks near it |
+  | Extract subtomos | the central slices of a few subtomograms |
+  | pytom | the tomogram's central slice with the extracted picks (no extraction: the score map's) |
+  | Tomogram masks | a tomogram's central slice with its mask's outline |
+  | MemBrain-seg | a tomogram's central slice with its membranes in colour |
+  | Defocus handedness | the defocus change against depth of a tilt series, with its fit |
+  | miss-alignment (train) | the mean loss over the iterations |
+  | Any other job (CLI tools, External, Join star files) | from its first output: a map's central slice, a micrograph set's first micrograph, a tomogram set's newest tomogram |
+  | Tomography CtfRefine and Frame alignment, Import tomo, Split, Select tomograms, miss-alignment (infer) | none |
 - **Workspaces** group jobs, to work on one part of a project at a time. The drop-down at the start of the filter row picks the one shown: its jobs, with the jobs
   they come from greyed in the list and faded in the tree, which is centred on them. "All jobs" shows
   every job. A job can be in any number of workspaces. **Job → Workspaces** (or right-click) puts the
@@ -848,6 +883,11 @@ saved before is set back to docked once.)
 
 A window of its own for each job double-clicked, the default, or docked on the right of the main window
 for the selected job (with its logs below), as before.
+
+### Job tree thumbnails
+
+Always (the default), Automatic or Never. Automatic shows them on a local display and leaves them out
+over a remote X11 display (`ssh -X`: `DISPLAY` names another host).
 
 ### Polling interval
 

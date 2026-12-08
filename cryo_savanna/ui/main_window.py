@@ -66,7 +66,9 @@ from cryo_savanna.ui.preferences import (
     setting,
     shortcuts_html,
     thread_limit,
+    thumbnails_on,
 )
+from cryo_savanna.ui.thumbnail_worker import ThumbnailWorker
 
 
 USAGE_POLL_S = 10.0  # seconds between looks at the threads and GPUs in use on this machine (a ps, two nvidia-smi)
@@ -213,6 +215,7 @@ class StatusLine(QWidget):
 class MainWindow(QMainWindow):
     request_refresh = Signal(bool)
     request_summaries = Signal(object, int, bool)
+    request_thumbnails = Signal(object, int)
 
     def __init__(self, project_dir: Path, tomo: bool | None = None, readonly: bool = False,
                  poll_s: float | None = None, defs: JobDefs | None = None, env: RelionEnv | None = None,
@@ -268,6 +271,8 @@ class MainWindow(QMainWindow):
         self._worker: LoaderWorker | None = None
         self._summary_thread: QThread | None = None
         self._summary_worker: SummaryWorker | None = None
+        self._thumb_thread: QThread | None = None
+        self._thumb_worker: ThumbnailWorker | None = None
         self._retired: list[tuple[QThread, QObject | None]] = []  # stopped threads still reading (_stop_worker)
         self._generation = 0
         self._force_summaries = False
@@ -542,6 +547,11 @@ class MainWindow(QMainWindow):
             self.info.cache.max_disk = setting(s, "cache_mb") * 1024 * 1024
         apply_environment(s)
         apply_relion_defaults(s, self.env)
+        if thumbnails_on(s):
+            self._start_thumbnails()
+        else:
+            self._stop_thumbnails()
+            self.graph.set_thumbnails_on(False)
         self._pipeliner_exe = self.env.which("relion_pipeliner")
         self.actions.set_own_scratch(setting(s, "scratch_own"))
         self.actions.set_local_queue(setting(s, "gpu_queue"),
@@ -638,6 +648,8 @@ class MainWindow(QMainWindow):
         self._summary_thread.start()
         self._update_title()
         self.info.cache = ThumbCache(loader.project_dir, max_disk_mb=setting(self.settings, "cache_mb"))
+        self.graph.clear_thumbnails()
+        self._start_thumbnails()
         self.slurm_monitor = SlurmMonitor(loader.project_dir, self.slurm_client, persist=not self.readonly)
         self._show_queue(QueueState())
         self.info.history.clear()
@@ -704,6 +716,9 @@ class MainWindow(QMainWindow):
             self._summary_worker.generation = self._generation
             self.request_summaries.emit(snap, self._generation, self._force_summaries)
             self._force_summaries = False
+        if self._thumb_worker is not None:
+            self._thumb_worker.generation = self._generation
+            self.request_thumbnails.emit(snap, self._generation)
         if self.current not in snap.jobs:
             self.current = None
         if self._select_when_loaded in snap.jobs:
@@ -948,6 +963,7 @@ class MainWindow(QMainWindow):
             self._retire(self._summary_thread, self._summary_worker, wait_ms)
             self._summary_thread = None
             self._summary_worker = None
+        self._stop_thumbnails(wait_ms)
         if self._thread is not None:
             try:
                 self.request_refresh.disconnect()
@@ -957,6 +973,51 @@ class MainWindow(QMainWindow):
             self._thread = None
             self._worker = None
             self._busy, self._again = False, None
+
+    def _start_thumbnails(self) -> None:
+        """The thread making the cards' thumbnails (ui/thumbnail_worker.py), when the preference shows them."""
+        on = thumbnails_on(self.settings) and self.loader is not None
+        self.graph.set_thumbnails_on(on)
+        if not on or self._thumb_thread is not None:
+            return
+        self._thumb_thread = QThread(self)
+        self._thumb_worker = ThumbnailWorker(self.loader.project_dir, self.info.cache)
+        self._thumb_worker.moveToThread(self._thumb_thread)
+        self.request_thumbnails.connect(self._thumb_worker.update)
+        self._thumb_worker.ready.connect(self._on_thumbnails)
+        self._thumb_thread.start()
+        if self.snapshot is not None:
+            self._thumb_worker.generation = self._generation
+            self.request_thumbnails.emit(self.snapshot, self._generation)
+
+    def _stop_thumbnails(self, wait_ms: int = 3000) -> None:
+        if self._thumb_thread is None:
+            return
+        if self._thumb_worker is not None:
+            self._thumb_worker.generation = -1  # stop a running pass
+        try:
+            self.request_thumbnails.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        self._retire(self._thumb_thread, self._thumb_worker, wait_ms)
+        self._thumb_thread = None
+        self._thumb_worker = None
+
+    @Slot(object, object)
+    def _on_thumbnails(self, project_dir: Path, batch: dict) -> None:
+        if project_dir != self.loader.project_dir or self._thumb_worker is None:  # the project open before
+            return
+        self.graph.set_thumbnails(batch)
+
+    def load_thumbnails_now(self) -> None:
+        """Make every card's thumbnail synchronously (tests and screenshots)."""
+        assert self.snapshot is not None, "no project read yet"
+        worker = ThumbnailWorker(self.loader.project_dir, self.info.cache)
+        worker.ready.connect(self._on_thumbnails)
+        if self._thumb_worker is None:  # thumbnails off: shown all the same
+            self.graph.set_thumbnails_on(True)
+            self._thumb_worker = worker
+        worker.update(self.snapshot, worker.generation)
 
     def _retire(self, thread: QThread, worker: QObject | None, wait_ms: int) -> None:
         thread.quit()

@@ -623,6 +623,8 @@ def test_summaries_fill_the_list_without_measuring_the_columns_at_every_cell(win
 
 def test_graph_paints_only_the_cards_that_changed(window, spa_project):
     w = window(spa_project)
+    # without thumbnails: a job that fails loses its card's thumbnail, and the tree is laid out again
+    w.graph.set_thumbnails_on(False)
     snap = w.snapshot
     painted = []
     for name, item in w.graph.nodes.items():

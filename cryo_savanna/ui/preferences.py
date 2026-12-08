@@ -54,6 +54,7 @@ DEFAULTS = {
     "thread_limit": 0,  # the threads RELION jobs may take on this machine (0: all its logical CPUs)
     "show_usage": True,  # the status bar shows the threads and GPUs RELION jobs use on this machine
     "auto_continue": False,  # relion_refine jobs that hit the SLURM time limit are continued from their last iteration
+    "thumbnails": "on",  # images on the job tree's cards (THUMBNAIL_CHOICES; auto: not over a remote X11 display)
     "download_template": "",  # Copy download command's template (ui/download.py); empty: download.DEFAULT_TEMPLATE
 }
 
@@ -62,7 +63,9 @@ SCRATCH_VAR = scratch.ENV_VAR
 EDITOR_PLACES = {"docked": "Docked in the main window", "window": "In its own window"}
 JOB_VIEW_PLACES = {"window": "In a window of its own (double-click a job)",
                    "docked": "Docked in the main window (the selected job)"}
-CHOICES = {"theme": THEMES, "editor": EDITOR_PLACES, "job_view": JOB_VIEW_PLACES}  # preferences with fixed values
+THUMBNAIL_CHOICES = {"on": "Always shown", "auto": "Automatic: shown, except over a remote X11 display (ssh -X)",
+                     "off": "Never shown"}
+CHOICES = {"theme": THEMES, "editor": EDITOR_PLACES, "job_view": JOB_VIEW_PLACES, "thumbnails": THUMBNAIL_CHOICES}  # preferences with fixed values
 # the defaults of these changed (the job editor docked again, the job's overview in its own window): a value saved
 # before is dropped once, as every OK in the preferences saved every value, chosen or not
 RESET_ONCE = ("layout_v2", ("editor",))
@@ -103,6 +106,22 @@ def setting(settings: QSettings, key: str):
 
 
 _set_here: str | None = None  # the CRYO_SAVANNA_CHIMERAX value these preferences put in the environment
+
+
+def remote_display() -> bool:
+    """Whether the window is drawn over the network: an X11 display on another host (ssh -X sets DISPLAY to
+    localhost:10.0). A local one is ":0", or a socket path (XQuartz)."""
+    from qtpy.QtGui import QGuiApplication
+    if QGuiApplication.platformName() != "xcb":
+        return False
+    host = os.environ.get("DISPLAY", "").rpartition(":")[0]
+    return bool(host) and host != "unix" and not host.startswith("/")
+
+
+def thumbnails_on(settings: QSettings) -> bool:
+    """Thumbnails on the job tree's cards: the preference, Automatic meaning not over a remote display."""
+    choice = setting(settings, "thumbnails")
+    return choice == "on" or (choice == "auto" and not remote_display())
 
 
 def reset_changed_defaults(settings: QSettings) -> None:
@@ -168,6 +187,17 @@ class PreferencesDialog(QDialog):
                                  "double-clicked in the list or the tree, or a panel on the right of the main "
                                  "window that follows the selected job")
         form.addRow("Job overview and results", self.job_view)
+        self.thumbnails = QComboBox()
+        for key, text in THUMBNAIL_CHOICES.items():
+            self.thumbnails.addItem(text, key)
+        self.thumbnails.setCurrentIndex(self.thumbnails.findData(setting(settings, "thumbnails")))
+        self.thumbnails.setToolTip(
+            "A small image or plot on each job's card in the tree: the classes, a map's slices, the newest "
+            "micrograph or tomogram, the FSC, ... (read in the background, and kept in the image cache). Over a "
+            "remote X11 display (ssh -X) every frame is sent as pixels, and images compress far less than text: "
+            "panning and zooming the tree gets slower. Automatic shows them except there (now: "
+            f"{'a remote display, not shown' if remote_display() else 'a local display, shown'}).")
+        form.addRow("Job tree thumbnails", self.thumbnails)
         self.poll = QDoubleSpinBox()
         self.poll.setRange(0.5, 600)
         self.poll.setSuffix(" s")
@@ -382,6 +412,7 @@ class PreferencesDialog(QDialog):
         s.setValue("theme", self.theme.currentData())
         s.setValue("editor", self.editor.currentData())
         s.setValue("job_view", self.job_view.currentData())
+        s.setValue("thumbnails", self.thumbnails.currentData())
         super().accept()
 
 

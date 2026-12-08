@@ -34,8 +34,9 @@ and can be used interchangeably, even at the same time, on the same project.
 **Visualizing the project**
 
 - Two views of the pipeline: an indented list, where each job sits under the job its main input
-  came from, and a graph tree whose job cards show the key information about each job. Which input
-  counts as the main one can be changed per job.
+  came from, and a graph tree whose job cards show the key information about each job, with a
+  thumbnail of what it made (classes, a map's slices, the newest micrograph or tomogram, the FSC, ...;
+  can be turned off, or off only over a remote X11 display, in Preferences). Which input counts as the main one can be changed per job.
 - A filter (Ctrl+F) by name, alias, job type, the program behind External jobs, or SLURM state and
   node, plus a status menu and a toggle to hide failed and aborted jobs.
 - Stars (Ctrl+B) to mark jobs, shown in the list and the tree, with a ★ (starred only)
